@@ -12,6 +12,9 @@ public class ProtoBuild {
   int next(){ int a=at, b=a+n; at= b>=in.length-n ? b-(in.length-n) : b; return a; }
   static PMap sized(String s,int n){ int c=16; while(n>c-(c>>2)) c*=2; return switch(s){ case "JDK"->new Jdk(c); case "HC"->new Home(c); case "NEW"->new New(c); case "OC"->new Overflow(c,3); case "OQ"->new Overflow(c,2); case "OW"->new OverflowWalk(c,2); default->throw new Error(s); }; }
   @Benchmark public Object grow(){ PMap x=ProtoBench.make(impl); Object[] in=this.in; for(int i=next(),e=i+n;i<e;i++) x.put(in[i],in[i]); return x; }
+  Object[] live; int slot;
+  /** Like grow, but the last maps with together about 3M entries stay reachable, as caches and indexes do: the garbage collector has to deal with them. */
+  @Benchmark public Object growKeep(){ if(live==null) live=new Object[Math.min(4096,Math.max(1,3_000_000/n))]; if(++slot>=live.length) slot=0; return live[slot]=grow(); }
   @Benchmark public Object presized(){ PMap x=sized(impl,n); Object[] in=this.in; for(int i=next(),e=i+n;i<e;i++) x.put(in[i],in[i]); return x; }
   @Benchmark public Object alloc(){ return sized(impl,n); }
 }
