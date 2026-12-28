@@ -30,7 +30,7 @@ About the owner and how to work with them:
 | Fuzzer (`research.Fuzz`) | Passes, thousands of seeds x 2000 operations, including the structure of the table; 18 of 18 planted bugs are caught (`bench/mutate.py`) |
 | Contract test (`ContractTest`) | 1,109,399 scenarios, 0 mismatches; a handful of accepted differences are defined narrowly in the test and listed in design 03 |
 | Memory (`results/footprint.md`) | 0.52x-1.01x of HashMap for maps grown from empty (0.63x-1.23x with compact object headers). Up to ~3.7x for a big explicit capacity left almost empty |
-| OpenJDK's own tests, whole JVM on the new map (`jdkpatch/`) | See section 4 |
+| Whole JVM on the new map (`jdkpatch/`) | OpenJDK's `java/util` tests and Guava's collection tests: same results as the stock JVM. `javac` output byte-identical. Section 4 |
 | Speed | Only interim numbers, for older versions: `results/interim-second-session.md` |
 | README conclusions | Not written yet |
 
@@ -51,7 +51,16 @@ Traps we fell into, all documented in design 03: the same keys in every benchmar
 
 ## 4. Whole JVM on the new map: `jdkpatch/`
 
-PENDING-JDKPATCH
+Done by a Sonnet subagent, spot-checked by the lead. **`jdkpatch/README.md` has the details**, the exact commands and the honest list of what was not run. In short:
+
+- `jdkpatch/build.sh` generates `java.util.HashMap` from our class and a `LinkedHashMap` that carries its own copy of the old node table (Lea's suggestion of 2009), and builds two complete JDKs:
+  `target/jdkpatch/image` (new map) and `target/jdkpatch/image-unpatched` (stock). `target/` is not in git: rebuild on a fresh machine.
+- On the current `HashMap.java` (commit `81fed75`, not changed since): OpenJDK's `java/util` tests 944 pass / 10 fail, stock 945 / 9. The one extra failure is `WhiteBoxResizeTest`, which reads the private field
+  `HashMap.table`; an adapted copy passes. The other 9 fail on both.
+- 369,714 Guava collection test cases: the same 22 failures on both. Random programs incl. serialization in both directions: identical.
+- `javac` running on the new map produced 7,267 byte-identical class files (Guava, commons-lang, commons-collections, this repo), so the iteration order really is the same.
+- **Open**, most important first: Guava's and Commons Collections' own test suites (`jdkpatch/realworld.sh compare && jdkpatch/realworld.sh suites`; needs memory and well over 15 minutes per image; judge only by the
+  difference between the images); tests with `-Xcomp`, ZGC and other stress options; `langtools` and `hotspot` tests. The full `test.sh` was not run end to end in its committed form, single directories were.
 
 ## 5. Next steps, in this order
 
@@ -65,7 +74,7 @@ PENDING-JDKPATCH
 3. **Applications**: the pair of JDK images from `jdkpatch/build.sh` (patched and unpatched) lets any program run on both. Measure `javac` on a large code base, and HashMap-heavy benchmarks from Renaissance (one jar from its
    GitHub releases) or DaCapo. Expect 0-3%: `docs/research/04` quotes a study in which 33 of 43 programs spend under 3% of their CPU time in HashMap. Say so honestly.
 4. **GC cost**: pause times and marking with a large live map (e.g. 10M entries) for each collector. Flat arrays should help here; not measured.
-5. Finish what section 4 lists as open.
+5. Finish what section 4 lists as open. (If `HashMap.java` changes, repeat at least `jdkpatch/build.sh`, `jdkpatch/test.sh test/jdk/java/util/HashMap` and `realworld.sh diff`.)
 6. **README with conclusions**: what is better, what is worse, by how much, for whom; for every idea "who tried it, why isn't it standard" (raw material: table in design 03, research 02-04); why the JDK might still
    say no (entry identity, memory with compact headers, G1's humongous arrays, `LinkedHashMap` needs its own table, risk). Link every number to a results file.
 7. Optional: verify `[snippet]` sources; a `HashSet` view of the results (HashSet is a HashMap inside).
