@@ -1683,6 +1683,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             throw new ConcurrentModificationException();
         if (v == null)
             removeKey(hash(key), key, null, false);
+        else if (c >= 0 && meta == mt) // the usual case of setComputed, here because the JIT compiler does not always inline that
+            t[(c << 1) + 1] = v;
         else
             setComputed(mt, t, c, e, h, v);
         return v;
@@ -1707,6 +1709,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         if (c >= 0 || e != null) {
             if (v == null)
                 removeKey(h, key, null, false);
+            else if (c >= 0 && meta == mt) // the usual case of setComputed, here because the JIT compiler does not always inline that
+                t[(c << 1) + 1] = v;
             else
                 setComputed(mt, t, c, e, h, v);
         }
@@ -1739,6 +1743,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         }
         if (v == null)
             removeKey(h, key, null, false);
+        else if (c >= 0 && meta == mt) // the usual case of setComputed, here because the JIT compiler does not always inline that
+            t[(c << 1) + 1] = v;
         else
             setComputed(mt, t, c, e, h, v);
         return v;

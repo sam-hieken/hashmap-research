@@ -86,8 +86,8 @@ Literature:
 
 **Open addressing versus chaining under Java GC:** I found no published statement. *(inference)* A chained map
 gets node-then-key adjacency for free from depth-first copying. A flat table holds key references directly, so
-keys tend to be laid out in the order the array is scanned, not next to any per-entry object. Worth checking by
-printing object addresses before and after GC.
+keys tend to be laid out in the order the array is scanned, not next to any per-entry object. We checked the first part by
+printing object addresses: node and key share a page in 99% of the cases, see `results/lookups.md`, section 2.
 
 ## Sources
 
