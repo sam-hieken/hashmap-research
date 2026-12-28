@@ -49,31 +49,35 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * Drop-in replacement for OpenJDK 25 {@code java.util.HashMap} ("home cell" layout). Same public contract, same iteration order.
+ * Drop-in replacement for OpenJDK 25 {@code java.util.HashMap} ("overflow cell" layout). Same public contract, same iteration order.
  *
  * <h2>Layout</h2>
- * There is no node object per mapping. A table with P cells (a power of two) is two arrays:
+ * There is no node object per mapping. The table is two arrays that describe the same cells:
  * <pre>
  *   cells[2c], cells[2c+1]   key and value of cell c
  *   meta[c]                  link (upper 32 bits) and spread hash (lower 32 bits) of cell c
  *       meta == 0            empty cell
  *       link == 1            occupied, last in its chain
- *       link >= 2            occupied, chain continues in cell link-2
- *       meta &lt; 0             "bin": the bucket is a java.util.HashMap-style list or tree of Nodes, headed by cells[2c]
+ *       link >= 2            occupied, chain continues in cell link
+ *       meta &lt; 0             in a home cell: "bin", the bucket is a java.util.HashMap-style list or tree of Nodes, headed by cells[2c];
+ *                            in an overflow cell: unused, link is the next unused one
  * </pre>
- * <b>Home invariant:</b> the first mapping of bucket b is always in cell b ("home"). Further mappings of b are in any free cell and
- * are linked. If b's first mapping arrives while a mapping of another bucket occupies cell b, that one is moved out.
- * So the address of the metadata and of the key/value both follow from the hash alone, and the CPU can load them in parallel;
- * java.util.HashMap must load the table slot before it knows where the node is.
+ * The first P cells (a power of two) are the <b>home cells</b>: the first mapping of bucket b is always in cell b. So the addresses of
+ * the metadata and of the key/value both follow from the hash alone, and the CPU can load them in parallel; java.util.HashMap must load the
+ * table slot before it knows where the node is. Further mappings of a bucket are linked and live in the <b>overflow cells</b> behind the
+ * home cells, which are handed out in sequence. There are fewer overflow than home cells, so P is the highest bit of meta.length.
+ * The last long of meta is no cell but a header: first unused overflow cell of the free list (upper half, 0 if none) and
+ * index of the first overflow cell never used (lower half). Tables with one or two home cells have neither overflow cells nor header.
  *
  * <h2>Compatibility</h2>
  * Buckets, hash spreading, capacities, thresholds and the order within a bucket are those of java.util.HashMap, hence so is the iteration order.
  * Bins are used where cells do not work: chains that java.util.HashMap would turn into trees, load factors that need more
- * mappings than cells, and tables beyond {@link #MAX_CELLS}. TreeNode is java.util.HashMap's code.
+ * overflow cells than there can be, and tables beyond {@link #MAX_CELLS}. TreeNode is java.util.HashMap's code.
  *
  * <h2>Small maps</h2>
- * A map with default capacity behaves as if it had 16 buckets ("logical" capacity) but starts with fewer cells, and doubles them as needed.
- * Lookups need not know: a chain then holds the mappings of several logical buckets. Iteration filters by logical bucket.
+ * A map with default capacity behaves as if it had 16 buckets ("logical" capacity) but starts with 4 home cells, and doubles them when
+ * the overflow cells are used up. Lookups need not know: a chain then holds the mappings of several logical buckets. Iteration filters by
+ * logical bucket.
  */
 @SuppressWarnings({"unchecked", "rawtypes"})
 public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneable, Serializable {
@@ -88,14 +92,16 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     static final int UNTREEIFY_THRESHOLD = 6;
     static final int MIN_TREEIFY_CAPACITY = 64;
 
-    /** Largest number of cells: cells[] has two elements per cell, and 1 << 31 is not a valid array length. */
+    /** Largest number of home cells: cells[] has two elements per cell, and 1 << 31 is not a valid array length. */
     static final int MAX_CELLS = 1 << 29;
-    /** Cells allocated for a map of default capacity. */
+    /** Home cells allocated for a map of default capacity. */
     static final int SMALL_CELLS = 4;
 
     static final long HASH = 0xFFFFFFFFL;
     static final long END = 1L << 32;
     static final long BIN = 3L << 62;
+    /** Marks an unused overflow cell. */
+    static final long FREE = 1L << 63;
 
     /** Results of {@link #find}: no mapping; the bucket is a bin, ask {@link #binNode}. */
     static final int ABSENT = -1, IN_BIN = -2;
@@ -141,6 +147,21 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     static final int tableSizeFor(int cap) {
         int n = -1 >>> Integer.numberOfLeadingZeros(cap - 1);
         return (n < 0) ? 1 : (n >= MAXIMUM_CAPACITY) ? MAXIMUM_CAPACITY : n + 1;
+    }
+
+    /** Number of home cells - 1. */
+    static int mask(long[] mt) {
+        return Integer.MAX_VALUE >>> Integer.numberOfLeadingZeros(mt.length);
+    }
+
+    /** Number of home cells of a table with these cells. */
+    static int homes(Object[] t) {
+        return Integer.highestOneBit(t.length) >> 1;
+    }
+
+    /** Overflow cells allocated with p home cells: a bit more than a good hash function needs at load factor 0.75, which is 0.22p on average. */
+    static int overflowCells(int p) {
+        return p <= 2 ? 0 : p == 4 ? 2 : p == 8 ? 3 : (p >> 2) + 3;
     }
 
     /* ---------------- Fields -------------- */
@@ -209,7 +230,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         long[] mt = meta;
         if (mt == null)
             return (threshold > 0) ? threshold : DEFAULT_INITIAL_CAPACITY;
-        int p = mt.length;
+        int p = mask(mt) + 1;
         if (p < DEFAULT_INITIAL_CAPACITY && threshold == 12 && loadFactor == DEFAULT_LOAD_FACTOR)
             return DEFAULT_INITIAL_CAPACITY;
         if (p == MAX_CELLS && threshold == Integer.MAX_VALUE)
@@ -228,16 +249,14 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         if (mt == null)
             return null;
         Object[] t = cells;
-        int h = hash(key), mask = mt.length - 1, i = h & mask;
+        int h = hash(key), i = h & mask(mt);
         long m = mt[i];
         if ((int)m == h && m > 0) {
             Object k = t[i << 1];
             if (k == key || (key != null && key.equals(k)))
                 return (V)t[(i << 1) + 1];
         }
-        else if ((((int)m ^ h) & mask) != 0 && m >= 0)
-            return null; // empty, or occupied by a mapping of another bucket
-        for (int l; (l = (int)(m >>> 32) - 2) >= 0;) {
+        for (int l; (l = (int)(m >>> 32)) > 1;) {
             m = mt[l];
             if ((int)m == h) {
                 Object k = t[l << 1];
@@ -255,12 +274,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Cell of the mapping for key, or ABSENT or IN_BIN. The table must be allocated. */
     final int find(int h, Object key) {
         long[] mt = meta;
-        int mask = mt.length - 1, i = h & mask;
+        int i = h & mask(mt);
         long m = mt[i];
-        if (m < 0)
-            return IN_BIN;
-        if (m == 0 || (((int)m ^ h) & mask) != 0)
-            return ABSENT;
+        if (m <= 0)
+            return m == 0 ? ABSENT : IN_BIN;
         Object[] t = cells;
         for (;;) {
             if ((int)m == h) {
@@ -268,7 +285,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 if (k == key || (key != null && key.equals(k)))
                     return i;
             }
-            if ((i = (int)(m >>> 32) - 2) < 0)
+            if ((i = (int)(m >>> 32)) == 1)
                 return ABSENT;
             m = mt[i];
         }
@@ -288,7 +305,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     final Node<K,V> binNode(int h, Object key) {
-        return binNode(cells, h & (meta.length - 1), h, key);
+        return binNode(cells, h & mask(meta), h, key);
     }
 
     public boolean containsKey(Object key) {
@@ -322,11 +339,11 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             mt = meta;
         }
         Object[] t = cells;
-        int mask = mt.length - 1, b = h & mask, i = b, n = 0; // n: length of the chain
+        int b = h & mask(mt), i = b, n = 0; // n: length of the chain
         long m = mt[b];
-        if (m < 0)
-            return putInBin(b, h, key, value, onlyIfAbsent);
-        if (m != 0 && (((int)m ^ h) & mask) == 0) {
+        if (m != 0) {
+            if (m < 0)
+                return putInBin(b, h, key, value, onlyIfAbsent);
             for (;;) {
                 if ((int)m == h) {
                     Object k = t[i << 1];
@@ -338,44 +355,30 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                     }
                 }
                 ++n;
-                int l = (int)(m >>> 32) - 2;
-                if (l < 0)
+                int l = (int)(m >>> 32);
+                if (l == 1)
                     break;
                 m = mt[i = l];
             }
         }
         ++modCount;
-        if (n >= TREEIFY_THRESHOLD) {
-            appendLong(b, i, h, key, value);
-            if (++size > threshold)
-                resize();
-            return null;
-        }
         // java.util.HashMap inserts and then resizes. Growing first gives the same table and saves moving the new mapping.
-        if (size >= threshold || (size >= mt.length - (mt.length >> 2) && size < DEFAULT_INITIAL_CAPACITY && mt.length < capacity())) {
-            ++size;
-            grow();
-            add(h, key, value);
-            return null;
-        }
-        ++size;
-        if (n == 0) {
-            if (m != 0 && !evict(mt, t, b, m)) {
-                binsForChainOf((int)m & mask, null);
-            }
-            set(mt, t, b, END | (h & HASH), key, value);
-        }
-        else
-            append(mt, t, b, i, m, h, key, value);
-        return null;
-    }
-
-    /** Makes room for one more mapping: a real resize, or more cells for the same logical capacity. */
-    private void grow() {
-        if (size > threshold)
+        if (++size > threshold && n < TREEIFY_THRESHOLD) {
             resize();
-        else
-            rehash(meta.length << 1);
+            add(h, key, value);
+        }
+        else if (n == 0)
+            set(mt, t, b, END | (h & HASH), key, value);
+        else {
+            append(b, i, m, h, key, value);
+            if (n >= TREEIFY_THRESHOLD) {
+                // The 9th mapping of a chain: java.util.HashMap doubles small tables and turns the chain into a tree in others.
+                treeifyBin(b);
+                if (size > threshold)
+                    resize();
+            }
+        }
+        return null;
     }
 
     static void set(long[] mt, Object[] t, int c, long m, Object key, Object value) {
@@ -387,102 +390,110 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Adds a mapping known to be absent at the end of its bucket. Does not touch size and modCount. */
     private void add(int h, K key, V value) {
         long[] mt = meta;
-        Object[] t = cells;
-        int mask = mt.length - 1, b = h & mask;
+        int b = h & mask(mt), i = b;
         long m = mt[b];
-        if (m < 0)
-            putInList(t, b, h, key, value);
-        else if (m == 0 || (((int)m ^ h) & mask) != 0) {
-            if (m != 0 && !evict(mt, t, b, m))
-                binsForChainOf((int)m & mask, null);
-            set(mt, t, b, END | (h & HASH), key, value);
-        }
+        if (m == 0)
+            set(mt, cells, b, END | (h & HASH), key, value);
+        else if (m < 0)
+            putInList(cells, b, h, key, value);
         else {
-            int i = b;
-            for (int l; (l = (int)(m >>> 32) - 2) >= 0;)
+            for (int l; (l = (int)(m >>> 32)) != 1;)
                 m = mt[i = l];
-            append(mt, t, b, i, m, h, key, value);
+            append(b, i, m, h, key, value);
         }
     }
 
     /** Appends a mapping to the chain of b, whose last cell is i with metadata m. */
-    private void append(long[] mt, Object[] t, int b, int i, long m, int h, K key, V value) {
-        int f = freeCell(mt, b);
-        if (f >= 0) {
-            set(mt, t, f, END | (h & HASH), key, value);
-            mt[i] = (m & HASH) | ((f + 2L) << 32);
+    private void append(int b, int i, long m, int h, K key, V value) {
+        int f = overflowCell();
+        if (f > 0) {
+            long[] mt = meta;
+            set(mt, cells, f, END | (h & HASH), key, value);
+            mt[i] = (m & HASH) | ((long)f << 32);
+        }
+        else if (f == GROW) {
+            rehash((mask(meta) + 1) << 1);
+            add(h, key, value);
         }
         else
             binsForChainOf(b, new Node<>(h, key, value, null));
     }
 
-    /** The 9th mapping of a chain: java.util.HashMap doubles small tables and turns the chain into a tree in others. */
-    private void appendLong(int b, int i, int h, K key, V value) {
-        append(meta, cells, b, i, meta[i], h, key, value);
-        treeifyBin(b);
+    /** Results of {@link #overflowCell}: this small map should get more home cells instead; there cannot be more overflow cells. */
+    private static final int GROW = 0, NONE = -1;
+
+    /** Takes an overflow cell; the caller must fill it. May replace the arrays by longer ones, but does not move anything to another cell. */
+    private int overflowCell() {
+        long[] mt = meta;
+        int e = mt.length - 1;
+        if (e < 2)
+            return NONE;
+        long hd = mt[e];
+        int f = (int)(hd >>> 32);
+        if (f != 0)
+            mt[e] = (mt[f] & ~FREE) | (hd & HASH); // the next unused cell becomes the first
+        else if ((f = (int)hd) != e)
+            mt[e] = hd + 1;
+        else
+            return moreOverflowCells();
+        return f;
     }
 
-    /** Moves the foreign mapping (metadata m) out of cell b. False if there is no free cell. */
-    private boolean evict(long[] mt, Object[] t, int b, long m) {
-        int f = freeCell(mt, b);
-        if (f < 0)
-            return false;
-        int j = (int)m & (mt.length - 1);
-        long q;
-        for (int l; (l = (int)((q = mt[j]) >>> 32) - 2) != b;)
-            j = l;
-        set(mt, t, f, m, t[b << 1], t[(b << 1) + 1]);
-        mt[j] = (q & HASH) | ((f + 2L) << 32);
-        return true;
+    private int moreOverflowCells() {
+        long[] om = meta;
+        int p = mask(om) + 1, e = om.length - 1;
+        if (p < DEFAULT_INITIAL_CAPACITY && p < capacity())
+            return GROW;
+        int c = p + Math.min(p - 2, (e - p) << 1);
+        if (c == e)
+            return NONE;
+        long[] mt = Arrays.copyOf(om, c + 1);
+        mt[e] = 0;
+        mt[c] = e + 1L;
+        cells = Arrays.copyOf(cells, c << 1); // cells before meta, see rehash
+        meta = mt;
+        return e;
     }
 
-    /**
-     * A free cell for bucket b: preferably among the 7 cells next to b, which tend to share its cache line, else pseudo-random probing.
-     * With at least a quarter of the cells free, all 64 probes fail about once in 10^8 calls; then, or if the table is full, the result is -1
-     * and the caller uses a bin. So the cost is bounded.
-     */
-    private static int freeCell(long[] mt, int b) {
-        int mask = mt.length - 1;
-        for (int d = 1; d < 8 && d <= mask; d++)
-            if (mt[b ^ d] == 0)
-                return b ^ d;
-        if (mask > 7)
-            for (int n = 64, r = b; n > 0; n--)
-                if (mt[r = (r * 5 + 0x4F1BBCDD) & mask] == 0)
-                    return r;
-        return -1;
+    /** Empties overflow cell c. */
+    private static void release(long[] mt, Object[] t, int c) {
+        int e = mt.length - 1;
+        long hd = mt[e];
+        set(mt, t, c, FREE | (hd & ~HASH), null, null);
+        mt[e] = ((long)c << 32) | (hd & HASH);
     }
 
     /** Inserts at the front of the bucket, as java.util.HashMap's compute methods do. The key must be absent, the bucket no tree. */
     private void addFirst(int h, K key, V value) {
         long[] mt = meta;
         Object[] t = cells;
-        int p = mt.length, mask = p - 1, b, n = 0;
-        if (size >= p - (p >> 2) && p < DEFAULT_INITIAL_CAPACITY && p < capacity()) {
-            rehash(p << 1);
-            mt = meta; t = cells; mask = mt.length - 1;
-        }
-        b = h & mask;
+        int b = h & mask(mt), n = 0;
         long m = mt[b];
+        if (m == 0) {
+            set(mt, t, b, END | (h & HASH), key, value);
+            return;
+        }
         if (m < 0) {
             Node<K,V> first = (Node<K,V>)t[b << 1];
             for (Node<K,V> e = first; e != null; e = e.next)
                 ++n;
             t[b << 1] = new Node<>(h, key, value, first);
         }
-        else if (m == 0 || (((int)m ^ h) & mask) != 0) {
-            if (m != 0 && !evict(mt, t, b, m))
-                binsForChainOf((int)m & mask, null);
-            set(mt, t, b, END | (h & HASH), key, value);
-        }
         else {
             n = 1;
-            for (long q = m; (int)(q >>> 32) >= 2; q = mt[(int)(q >>> 32) - 2])
+            for (long q = m; (int)(q >>> 32) != 1; q = mt[(int)(q >>> 32)])
                 ++n;
-            int f = freeCell(mt, b);
-            if (f >= 0) {
+            int f = overflowCell();
+            if (f > 0) {
+                mt = meta;
+                t = cells;
                 set(mt, t, f, m, t[b << 1], t[(b << 1) + 1]);
-                set(mt, t, b, ((f + 2L) << 32) | (h & HASH), key, value);
+                set(mt, t, b, ((long)f << 32) | (h & HASH), key, value);
+            }
+            else if (f == GROW) {
+                rehash((mask(mt) + 1) << 1);
+                addFirst(h, key, value);
+                return;
             }
             else {
                 binsForChainOf(b, null);
@@ -500,16 +511,18 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         long[] mt = meta;
         Object[] t = cells;
         Node<K,V> hd = null, tl = null;
-        for (int i = b; i >= 0;) {
+        for (int i = b; ;) {
             long m = mt[i];
             Node<K,V> e = new Node<>((int)m, (K)t[i << 1], (V)t[(i << 1) + 1], null);
             if (tl == null)
                 hd = e;
-            else
+            else {
                 tl.next = e;
+                release(mt, t, i);
+            }
             tl = e;
-            set(mt, t, i, 0L, null, null);
-            i = (int)(m >>> 32) - 2;
+            if ((i = (int)(m >>> 32)) == 1)
+                break;
         }
         tl.next = extra;
         set(mt, t, b, BIN, hd, null);
@@ -607,76 +620,78 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         if (oldCap == 0) {
             if (oldThr == 0)
                 p = SMALL_CELLS;
-            cells = new Object[p << 1];
-            meta = new long[p];
+            allocate(p);
         }
-        else if (p > meta.length)
+        else if (p > mask(meta) + 1)
             rehash(p);
         threshold = newThr;
     }
 
-    /** Moves everything to a table of p cells, keeping the order within every bucket. */
+    /** Sets up empty arrays with p home cells. */
+    private void allocate(int p) {
+        int c = p + overflowCells(p);
+        long[] mt = new long[c == p ? c : c + 1];
+        if (c != p)
+            mt[c] = p;
+        cells = new Object[c << 1]; // Cells before meta, and lookups read meta first: see "Races" in docs/design/03-overflow-cells.md
+        meta = mt;
+    }
+
+    /** Moves everything to a table with p home cells, more than now, keeping the order within every bucket. */
     private void rehash(int p) {
         long[] om = meta;
         Object[] ot = cells;
-        int n = om.length, on = n - 1, mask = p - 1, d = 0;
-        long[] mt = new long[p];
-        Object[] t = new Object[p << 1];
-        int[] late = new int[(n >> 2) + 1]; // mappings that are not the first of their new bucket
-        java.util.ArrayList<Node<K,V>> lateNodes = null;
-        // First all the first mappings, which go to their home cells. After that every occupied cell is in its final state.
-        for (int b = 0; b < n; b++) {
-            long m = om[b];
-            if (m > 0) {
-                if (((int)m & on) != b)
-                    continue;
-                for (int i = b;;) {
+        allocate(p);
+        int n = mask(om) + 1, mask = p - 1;
+        // Whether a cell is occupied and whether its chain continues are coin tosses for the branch predictor. So collect the answers for
+        // a group of cells in bit masks without branching, and then loop over the bits.
+        for (int g = 0; g < n; g += 64) {
+            long first = 0, more = 0;
+            for (int i = Math.min(63, n - 1); i >= 0; i--) {
+                long l = om[g + i] >>> 32;
+                first = (first << 1) | (-l >>> 63);
+                more = (more << 1) | ((1 - l) >>> 63);
+            }
+            long[] mt = meta; // here, because add may have replaced them by longer ones
+            Object[] t = cells;
+            // The first mapping of a bucket is also the first of its new bucket, and all other mappings of that come from the same old bucket.
+            for (; first != 0; first &= first - 1) {
+                int b = g + Long.numberOfTrailingZeros(first);
+                long m = om[b];
+                if (m > 0) {
                     int c = (int)m & mask;
-                    if (mt[c] == 0) {
-                        mt[c] = END | (m & HASH);
-                        t[c << 1] = ot[i << 1];
-                        t[(c << 1) + 1] = ot[(i << 1) + 1];
-                    }
-                    else {
-                        if (d == late.length)
-                            late = Arrays.copyOf(late, d << 1);
-                        late[d++] = i;
-                    }
-                    if ((i = (int)(m >>> 32) - 2) < 0)
-                        break;
-                    m = om[i];
+                    t[c << 1] = ot[b << 1];
+                    t[(c << 1) + 1] = ot[(b << 1) + 1];
+                    mt[c] = END | (m & HASH);
                 }
             }
-            else if (m < 0) {
-                if (lateNodes == null)
-                    lateNodes = new java.util.ArrayList<>();
-                Node<K,V> e = (Node<K,V>)ot[b << 1];
-                if (e instanceof TreeNode)
-                    ((TreeNode<K,V>)e).split(mt, t, b, n, lateNodes);
+            for (; more != 0; more &= more - 1) {
+                int b = g + Long.numberOfTrailingZeros(more);
+                long m = om[b];
+                if (m < 0) {
+                    Node<K,V> e = (Node<K,V>)ot[b << 1];
+                    if (e instanceof TreeNode) {
+                        if (e.next == null) // java.util.HashMap moves a lone node as it is, so this stays a tree
+                            set(meta, cells, e.hash & mask, BIN, e, null);
+                        else
+                            ((TreeNode<K,V>)e).split(this, b, n);
+                    }
+                    else
+                        addAll(e);
+                }
                 else
-                    spread(e, mt, t, lateNodes);
+                    for (int l; (l = (int)(m >>> 32)) != 1;) {
+                        m = om[l];
+                        add((int)m, (K)ot[l << 1], (V)ot[(l << 1) + 1]);
+                    }
             }
         }
-        cells = t;
-        meta = mt;
-        for (int x = 0; x < d; x++) {
-            int i = late[x];
-            add((int)om[i], (K)ot[i << 1], (V)ot[(i << 1) + 1]);
-        }
-        if (lateNodes != null)
-            for (Node<K,V> e : lateNodes)
-                add(e.hash, e.key, e.value);
     }
 
-    /** Puts the first node of every bucket into its home cell and collects the others. */
-    static <K,V> void spread(Node<K,V> e, long[] mt, Object[] t, java.util.ArrayList<Node<K,V>> late) {
-        for (; e != null; e = e.next) {
-            int c = e.hash & (mt.length - 1);
-            if (mt[c] == 0)
-                set(mt, t, c, END | (e.hash & HASH), e.key, e.value);
-            else
-                late.add(e);
-        }
+    /** Adds copies of e and all nodes after it. */
+    final void addAll(Node<K,V> e) {
+        for (; e != null; e = e.next)
+            add(e.hash, e.key, e.value);
     }
 
     /* ---------------- Removal -------------- */
@@ -729,18 +744,20 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         long[] mt = meta;
         Object[] t = cells;
         long m = mt[c];
-        int b = (int)m & (mt.length - 1), l = (int)(m >>> 32) - 2, moved = -1;
+        int b = (int)m & mask(mt), l = (int)(m >>> 32), moved = -1;
         if (b != c) {
             int j = b, q;
-            while ((q = (int)(mt[j] >>> 32) - 2) != c)
+            while ((q = (int)(mt[j] >>> 32)) != c)
                 j = q;
             mt[j] = (mt[j] & HASH) | (m & ~HASH);
+            release(mt, t, c);
         }
-        else if (l >= 0) {
+        else if (l != 1) {
             set(mt, t, c, mt[l], t[l << 1], t[(l << 1) + 1]);
-            moved = c = l;
+            release(mt, t, moved = l);
         }
-        set(mt, t, c, 0L, null, null);
+        else
+            set(mt, t, c, 0L, null, null);
         ++modCount;
         --size;
         return moved;
@@ -749,7 +766,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Removes a node of a bin. */
     final void removeNode(Node<K,V> node, boolean movable) {
         Object[] t = cells;
-        int b = node.hash & (meta.length - 1);
+        int b = node.hash & mask(meta);
         Node<K,V> p = (Node<K,V>)t[b << 1];
         if (node instanceof TreeNode)
             ((TreeNode<K,V>)node).removeTreeNode(t, movable);
@@ -770,8 +787,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         modCount++;
         if (meta != null && size > 0) {
             size = 0;
-            Arrays.fill(meta, 0L);
-            Arrays.fill(cells, null);
+            long[] mt = meta;
+            int e = mt.length - 1, used = e < 2 ? mt.length : (int)mt[e];
+            Arrays.fill(mt, 0, used, 0L);
+            Arrays.fill(cells, 0, used << 1, null);
+            if (e >= 2)
+                mt[e] = mask(mt) + 1;
         }
     }
 
@@ -788,19 +809,17 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
     /** First cell of logical bucket b (mask lm); ABSENT if empty; IN_BIN if it is a bin, see {@link #firstNode}. */
     static int firstCell(long[] mt, int b, int lm) {
-        int pm = mt.length - 1, c = b & pm;
+        int c = b & mask(mt);
         long m = mt[c];
         if (m <= 0)
             return m == 0 ? ABSENT : IN_BIN;
-        if ((((int)m ^ b) & pm) != 0)
-            return ABSENT;
         return ((((int)m ^ b) & lm) == 0) ? c : nextCell(mt, c, b, lm);
     }
 
     /** The cell after c in logical bucket b, or ABSENT. */
     static int nextCell(long[] mt, int c, int b, int lm) {
         long m = mt[c];
-        while ((c = (int)(m >>> 32) - 2) >= 0)
+        while ((c = (int)(m >>> 32)) > 1)
             if ((((int)(m = mt[c]) ^ b) & lm) == 0)
                 return c;
         return ABSENT;
@@ -823,14 +842,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         if (mt == null)
             return ABSENT;
         Object[] t = cells;
-        int mask = mt.length - 1, i = h & mask;
+        int i = h & mask(mt);
         long m = mt[i];
-        if (m < 0)
-            return IN_BIN;
-        if (m == 0 || (((int)m ^ h) & mask) != 0)
-            return ABSENT;
+        if (m <= 0)
+            return m == 0 ? ABSENT : IN_BIN;
         while ((int)m != h || t[i << 1] != key) {
-            if ((i = (int)(m >>> 32) - 2) < 0)
+            if ((i = (int)(m >>> 32)) == 1)
                 return ABSENT;
             m = mt[i];
         }
@@ -838,44 +855,116 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     final Node<K,V> findSameNode(int h, Object key) {
-        Node<K,V> e = (Node<K,V>)cells[(h & (meta.length - 1)) << 1];
+        Node<K,V> e = (Node<K,V>)cells[(h & mask(meta)) << 1];
         while (e != null && (e.hash != h || e.key != key))
             e = e.next;
         return e;
     }
 
-    /** What a bulk operation does with one mapping. A non-null-marker result replaces the value. */
-    static final Object KEEP = new Object();
+    /** What a traversal passes to the function: see {@link #visit}. */
+    static final int KEYS = 0, VALUES = 1, ENTRIES = 2, PAIRS = 3, REPLACE = 4;
 
-    /** Applies f to every mapping, with java.util.HashMap's rules: finish first, then report concurrent modification. */
-    private void bulk(BiFunction<? super K, ? super V, Object> f) {
-        long[] mt = meta;
-        if (size > 0 && mt != null) {
-            Object[] t = cells;
-            int mc = modCount, cap = capacity(), lm = cap - 1;
-            // Like java.util.HashMap, stop at the end of the bucket if the function made the table grow (that needs no modCount change).
-            for (int b = 0; b < cap && meta == mt; b++) {
-                int c = firstCell(mt, b, lm);
-                if (c == IN_BIN) {
-                    for (Node<K,V> e = firstNode(t, b, mt.length - 1, lm); e != null; e = sameBucket(e.next, b, lm)) {
-                        Object v = f.apply(e.key, e.value);
-                        if (v != KEEP)
-                            e.value = (V)v;
-                    }
-                    continue;
-                }
-                for (; c >= 0; c = nextCell(mt, c, b, lm)) {
-                    int h = (int)mt[c];
-                    K k = (K)t[c << 1];
-                    Object v = f.apply(k, (V)t[(c << 1) + 1]);
-                    if (v != KEEP) {
-                        if (modCount == mc && meta == mt)
-                            t[(c << 1) + 1] = v;
-                        else
-                            setSame(h, k, (V)v);
-                    }
-                }
+    /** Applies f to one mapping, which is in the given cell, or in node e if that is not null. */
+    final void visit(int what, Object f, int h, K key, V value, int cell, Node<K,V> e) {
+        switch (what) {
+            case KEYS -> ((Consumer<? super K>)f).accept(key);
+            case VALUES -> ((Consumer<? super V>)f).accept(value);
+            case ENTRIES -> ((Consumer<? super Map.Entry<K,V>>)f).accept(entry(h, key, value, cell, e));
+            case PAIRS -> ((BiConsumer<? super K, ? super V>)f).accept(key, value);
+            default -> {
+                long[] mt = meta;
+                int mc = modCount;
+                V v = ((BiFunction<? super K, ? super V, ? extends V>)f).apply(key, value);
+                if (meta != mt || modCount != mc)
+                    setSame(h, key, v);
+                else if (e != null)
+                    e.value = v;
+                else
+                    cells[(cell << 1) + 1] = v;
             }
+        }
+    }
+
+    /**
+     * Visits the mapping in cell c or node e (unless c is ABSENT), the rest of its bucket, and then the logical buckets b to hi - 1.
+     * The callers check for concurrent modification afterwards, as java.util.HashMap does. If the function makes the table grow, the
+     * traversal ends with the current bucket: java.util.HashMap empties the old table, which it is traversing.
+     */
+    final void traverse(int what, Object f, int b, int hi, int c, Node<K,V> e) {
+        long[] mt = meta;
+        Object[] t = cells;
+        int mc = modCount, cap = capacity(), lm = cap - 1;
+        for (;;) {
+            while (c != ABSENT) {
+                Position<K,V> p;
+                if (c >= 0) {
+                    int h = (int)mt[c], n = nextCell(mt, c, h, lm), nh = 0;
+                    K k = (K)t[c << 1];
+                    Object nk = null;
+                    if (n >= 0) {
+                        nh = (int)mt[n];
+                        nk = t[n << 1];
+                    }
+                    visit(what, f, h, k, (V)t[(c << 1) + 1], c, null);
+                    if (meta == mt && modCount == mc) {
+                        c = n;
+                        continue;
+                    }
+                    p = after(h, k, n >= 0, nh, nk);
+                }
+                else {
+                    int h = e.hash;
+                    visit(what, f, h, e.key, e.value, c, e);
+                    if (meta == mt) {
+                        if ((e = sameBucket(e.next, h, lm)) == null)
+                            c = ABSENT;
+                        continue;
+                    }
+                    p = after(h, e.key, false, 0, null);
+                }
+                mt = meta;
+                t = cells;
+                mc = modCount;
+                lm = capacity() - 1;
+                c = p.cell;
+                e = p.node;
+            }
+            if (b >= hi || lm != cap - 1)
+                break;
+            if ((c = firstCell(mt, b++, lm)) == IN_BIN && (e = firstNode(t, b - 1, mask(mt), lm)) == null)
+                c = ABSENT;
+        }
+    }
+
+    /** A place in the table: a cell, or IN_BIN and a node, or ABSENT. */
+    record Position<K,V>(int cell, Node<K,V> node) {}
+
+    final Position<K,V> positionOf(int h, Object key) {
+        int c = findSame(h, key);
+        Node<K,V> e = (c == IN_BIN) ? findSameNode(h, key) : null;
+        return new Position<>((c == IN_BIN && e == null) ? ABSENT : c, e);
+    }
+
+    /** The map was changed. Finds the mapping that now follows k in its bucket, or if k is gone, the one that followed it before (nk, if more). */
+    private Position<K,V> after(int h, Object k, boolean more, int nh, Object nk) {
+        Position<K,V> p = positionOf(h, k);
+        int lm = capacity() - 1;
+        if (p.cell >= 0)
+            return new Position<>(nextCell(meta, p.cell, h, lm), null);
+        if (p.cell == IN_BIN) {
+            Node<K,V> e = sameBucket(p.node.next, h, lm);
+            return new Position<>(e == null ? ABSENT : IN_BIN, e);
+        }
+        return more ? positionOf(nh, nk) : p;
+    }
+
+    /** Visits everything, then reports a concurrent modification if there was one. */
+    private void traverseAll(int what, Object f) {
+        if (f == null)
+            throw new NullPointerException();
+        if (size > 0 && meta != null) {
+            int mc = modCount;
+            traverse(what, f, 0, capacity(), ABSENT, null);
             if (modCount != mc)
                 throw new ConcurrentModificationException();
         }
@@ -914,7 +1003,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             for (int b = 0; b < cap; b++) {
                 int c = firstCell(mt, b, lm);
                 if (c == IN_BIN) {
-                    for (Node<K,V> e = firstNode(t, b, mt.length - 1, lm); e != null; e = sameBucket(e.next, b, lm))
+                    for (Node<K,V> e = firstNode(t, b, mask(mt), lm); e != null; e = sameBucket(e.next, b, lm))
                         if ((v = e.value) == value || (value != null && value.equals(v)))
                             return true;
                     continue;
@@ -947,7 +1036,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             for (int b = 0; b < cap; b++) {
                 int c = firstCell(mt, b, lm);
                 if (c == IN_BIN) {
-                    for (Node<K,V> e = firstNode(t, b, mt.length - 1, lm); e != null; e = sameBucket(e.next, b, lm))
+                    for (Node<K,V> e = firstNode(t, b, mask(mt), lm); e != null; e = sameBucket(e.next, b, lm))
                         r[idx++] = which == 0 ? e.key : e.value;
                     continue;
                 }
@@ -978,11 +1067,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         public final Spliterator<K> spliterator() { return new KeySpliterator<>(HashMap.this, 0, -1, 0, 0); }
         public Object[] toArray()               { return HashMap.this.toArray(new Object[size], 0); }
         public <T> T[] toArray(T[] a)           { return HashMap.this.toArray(prepareArray(a), 0); }
-        public final void forEach(Consumer<? super K> action) {
-            if (action == null)
-                throw new NullPointerException();
-            bulk((k, v) -> { action.accept(k); return KEEP; });
-        }
+        public final void forEach(Consumer<? super K> action) { traverseAll(KEYS, action); }
     }
 
     public Collection<V> values() {
@@ -1002,11 +1087,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         public final Spliterator<V> spliterator() { return new ValueSpliterator<>(HashMap.this, 0, -1, 0, 0); }
         public Object[] toArray()               { return HashMap.this.toArray(new Object[size], 1); }
         public <T> T[] toArray(T[] a)           { return HashMap.this.toArray(prepareArray(a), 1); }
-        public final void forEach(Consumer<? super V> action) {
-            if (action == null)
-                throw new NullPointerException();
-            bulk((k, v) -> { action.accept(v); return KEEP; });
-        }
+        public final void forEach(Consumer<? super V> action) { traverseAll(VALUES, action); }
     }
 
     public Set<Map.Entry<K,V>> entrySet() {
@@ -1039,16 +1120,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             return false;
         }
         public final Spliterator<Map.Entry<K,V>> spliterator() { return new EntrySpliterator<>(HashMap.this, 0, -1, 0, 0); }
-        public final void forEach(Consumer<? super Map.Entry<K,V>> action) {
-            if (action == null)
-                throw new NullPointerException();
-            if (size > 0 && meta != null) {
-                int mc = modCount;
-                new EntrySpliterator<>(HashMap.this, 0, -1, 0, 0).forEachRemaining(action);
-                if (modCount != mc)
-                    throw new ConcurrentModificationException();
-            }
-        }
+        public final void forEach(Consumer<? super Map.Entry<K,V>> action) { traverseAll(ENTRIES, action); }
     }
 
     /**
@@ -1056,7 +1128,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
      * and write through. The slot is a hint; if the mapping has moved, it is found again by key identity. If it is gone, the entry
      * lives on with the value it last saw.
      */
-    static final class CellEntry<K,V> implements Map.Entry<K,V> {
+    static class CellEntry<K,V> implements Map.Entry<K,V> {
         final HashMap<K,V> map;
         final K key;
         V value;
@@ -1099,6 +1171,33 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             return o == this || (o instanceof Map.Entry<?, ?> e
                 && Objects.equals(key, e.getKey()) && Objects.equals(getValue(), e.getValue()));
         }
+    }
+
+    /** An entry for a mapping in a bin. Its node is as good as java.util.HashMap's until the table is replaced. */
+    static final class BinEntry<K,V> extends CellEntry<K,V> {
+        final Node<K,V> node;
+        final long[] mt;
+
+        BinEntry(HashMap<K,V> map, Node<K,V> node) {
+            super(map, node.hash, node.key, node.value, -1);
+            this.node = node;
+            this.mt = map.meta;
+        }
+
+        public V getValue() { return map.meta == mt ? value = node.value : super.getValue(); }
+
+        public V setValue(V newValue) {
+            if (map.meta != mt)
+                return super.setValue(newValue);
+            V old = node.value;
+            node.value = value = newValue;
+            return old;
+        }
+    }
+
+    /** The entry for a mapping, which is in the given cell, or in node e if that is not null. */
+    final Map.Entry<K,V> entry(int h, K key, V value, int cell, Node<K,V> e) {
+        return e == null ? new CellEntry<>(this, h, key, value, cell << 1) : new BinEntry<>(this, e);
     }
 
     /* ---------------- Map's default methods -------------- */
@@ -1158,7 +1257,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Inserts a mapping that compute, computeIfAbsent or merge found to be absent. The table grows on the next such call, not now. */
     private void insertComputed(int h, K key, V value) {
         Object[] t = cells;
-        int b = h & (meta.length - 1);
+        int b = h & mask(meta);
         if (meta[b] < 0 && t[b << 1] instanceof TreeNode<?,?> r)
             ((TreeNode<K,V>)r).putTreeVal(t, h, key, value);
         else
@@ -1296,16 +1395,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
     @Override
     public void forEach(BiConsumer<? super K, ? super V> action) {
-        if (action == null)
-            throw new NullPointerException();
-        bulk((k, v) -> { action.accept(k, v); return KEEP; });
+        traverseAll(PAIRS, action);
     }
 
     @Override
     public void replaceAll(BiFunction<? super K, ? super V, ? extends V> function) {
-        if (function == null)
-            throw new NullPointerException();
-        bulk((k, v) -> function.apply(k, v));
+        traverseAll(REPLACE, function);
     }
 
     /* ---------------- Cloning and serialization -------------- */
@@ -1423,7 +1518,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int b = index, lm = this.lm, c = ABSENT;
             while (b <= lm && b >= 0) {
                 if ((c = firstCell(mt, b++, lm)) != ABSENT) {
-                    if (c >= 0 || (nextNode = firstNode(t, b - 1, mt.length - 1, lm)) != null)
+                    if (c >= 0 || (nextNode = firstNode(t, b - 1, mask(mt), lm)) != null)
                         break;
                     c = ABSENT;
                 }
@@ -1528,8 +1623,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int c = advance();
             if (c >= 0)
                 return new CellEntry<>(HashMap.this, (int)mt[c], (K)t[c << 1], (V)t[(c << 1) + 1], c << 1);
-            Node<K,V> e = currentNode;
-            return new CellEntry<>(HashMap.this, e.hash, e.key, e.value, -1);
+            return new BinEntry<>(HashMap.this, currentNode);
         }
     }
 
@@ -1543,6 +1637,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int expectedModCount;  // for comodification checks
         int cell = ABSENT;     // next mapping of the bucket before index, if any; IN_BIN if it is node
         Node<K,V> node;
+        long[] mt;             // the table that cell refers to
+        Object[] t;
 
         HashMapSpliterator(HashMap<K,V> m, int origin, int fence, int est, int expectedModCount) {
             this.map = m;
@@ -1568,10 +1664,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             return (long)est;
         }
 
-        /** Passes one mapping to the consumer. */
-        abstract void accept(Object action, int hash, K key, V value, int slot);
-
-        final boolean advance(Object action) {
+        final boolean advance(int what, Object action) {
             if (action == null)
                 throw new NullPointerException();
             HashMap<K,V> m = map;
@@ -1581,10 +1674,16 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 return false;
             Object[] t = m.cells;
             int lm = m.capacity() - 1;
+            if (mt != this.mt) {
+                if (cell != ABSENT)
+                    relocate(m);
+                this.mt = mt;
+                this.t = t;
+            }
             while (cell != ABSENT || index < hi) {
                 int c = cell;
                 if (c == ABSENT) {
-                    if ((cell = firstCell(mt, index++, lm)) == IN_BIN && (node = firstNode(t, index - 1, mt.length - 1, lm)) == null)
+                    if ((cell = firstCell(mt, index++, lm)) == IN_BIN && (node = firstNode(t, index - 1, mask(mt), lm)) == null)
                         cell = ABSENT;
                 }
                 else {
@@ -1595,13 +1694,13 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                         }
                         int h = (int)mt[c];
                         cell = nextCell(mt, c, h, lm);
-                        accept(action, h, (K)t[c << 1], (V)t[(c << 1) + 1], c << 1);
+                        m.visit(what, action, h, (K)t[c << 1], (V)t[(c << 1) + 1], c, null);
                     }
                     else {
                         Node<K,V> e = node;
                         if ((node = sameBucket(e.next, e.hash, lm)) == null)
                             cell = ABSENT;
-                        accept(action, e.hash, e.key, e.value, -1);
+                        m.visit(what, action, e.hash, e.key, e.value, c, e);
                     }
                     if (m.modCount != expectedModCount)
                         throw new ConcurrentModificationException();
@@ -1611,43 +1710,36 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             return false;
         }
 
-        final void rest(Object action) {
+        /** The table was replaced since the last call: finds the next mapping in the new one. */
+        private void relocate(HashMap<K,V> m) {
+            int c = cell;
+            Position<K,V> p = c >= 0 ? m.positionOf((int)mt[c], t[c << 1]) : m.positionOf(node.hash, node.key);
+            cell = p.cell;
+            node = p.node;
+        }
+
+        final void rest(int what, Object action) {
             if (action == null)
                 throw new NullPointerException();
             HashMap<K,V> m = map;
-            long[] mt = m.meta;
             int hi, mc;
             if ((hi = fence) < 0) {
                 mc = expectedModCount = m.modCount;
-                hi = fence = (mt == null) ? 0 : m.capacity();
+                hi = fence = (m.meta == null) ? 0 : m.capacity();
             }
             else
                 mc = expectedModCount;
-            int b = index, c = cell;
-            if (mt != null && m.capacity() >= hi && (b < (index = hi) || c != ABSENT)) {
-                Object[] t = m.cells;
-                int pm = mt.length - 1, lm = m.capacity() - 1;
+            int b = index;
+            if (m.meta != null && m.capacity() >= hi && (b < (index = hi) || cell != ABSENT)) {
+                if (cell != ABSENT && m.meta != mt)
+                    relocate(m);
+                int c = cell;
                 Node<K,V> e = node;
                 cell = ABSENT;
                 node = null;
-                if (c >= 0 && (c >= mt.length || mt[c] <= 0))
+                if (c >= 0 && m.meta[c] <= 0) // structurally modified since the last call
                     throw new ConcurrentModificationException();
-                for (;;) {
-                    if (c >= 0) {
-                        do {
-                            int h = (int)mt[c];
-                            accept(action, h, (K)t[c << 1], (V)t[(c << 1) + 1], c << 1);
-                            c = nextCell(mt, c, h, lm);
-                        } while (c >= 0);
-                    }
-                    else if (c == IN_BIN)
-                        for (; e != null; e = sameBucket(e.next, e.hash, lm))
-                            accept(action, e.hash, e.key, e.value, -1);
-                    if (b >= hi || m.meta != mt)
-                        break;
-                    if ((c = firstCell(mt, b++, lm)) == IN_BIN)
-                        e = firstNode(t, b - 1, pm, lm);
-                }
+                m.traverse(what, action, b, hi, c, e);
                 if (m.modCount != mc)
                     throw new ConcurrentModificationException();
             }
@@ -1662,9 +1754,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int hi = getFence(), lo = index, mid = (lo + hi) >>> 1;
             return (lo >= mid || cell != ABSENT) ? null : new KeySpliterator<>(map, lo, index = mid, est >>>= 1, expectedModCount);
         }
-        void accept(Object action, int hash, K key, V value, int slot) { ((Consumer<? super K>)action).accept(key); }
-        public void forEachRemaining(Consumer<? super K> action) { rest(action); }
-        public boolean tryAdvance(Consumer<? super K> action) { return advance(action); }
+        public void forEachRemaining(Consumer<? super K> action) { rest(KEYS, action); }
+        public boolean tryAdvance(Consumer<? super K> action) { return advance(KEYS, action); }
         public int characteristics() {
             return (fence < 0 || est == map.size ? Spliterator.SIZED : 0) | Spliterator.DISTINCT;
         }
@@ -1678,9 +1769,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int hi = getFence(), lo = index, mid = (lo + hi) >>> 1;
             return (lo >= mid || cell != ABSENT) ? null : new ValueSpliterator<>(map, lo, index = mid, est >>>= 1, expectedModCount);
         }
-        void accept(Object action, int hash, K key, V value, int slot) { ((Consumer<? super V>)action).accept(value); }
-        public void forEachRemaining(Consumer<? super V> action) { rest(action); }
-        public boolean tryAdvance(Consumer<? super V> action) { return advance(action); }
+        public void forEachRemaining(Consumer<? super V> action) { rest(VALUES, action); }
+        public boolean tryAdvance(Consumer<? super V> action) { return advance(VALUES, action); }
         public int characteristics() {
             return (fence < 0 || est == map.size ? Spliterator.SIZED : 0);
         }
@@ -1694,11 +1784,8 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int hi = getFence(), lo = index, mid = (lo + hi) >>> 1;
             return (lo >= mid || cell != ABSENT) ? null : new EntrySpliterator<>(map, lo, index = mid, est >>>= 1, expectedModCount);
         }
-        void accept(Object action, int hash, K key, V value, int slot) {
-            ((Consumer<? super Map.Entry<K,V>>)action).accept(new CellEntry<>(map, hash, key, value, slot));
-        }
-        public void forEachRemaining(Consumer<? super Map.Entry<K,V>> action) { rest(action); }
-        public boolean tryAdvance(Consumer<? super Map.Entry<K,V>> action) { return advance(action); }
+        public void forEachRemaining(Consumer<? super Map.Entry<K,V>> action) { rest(ENTRIES, action); }
+        public boolean tryAdvance(Consumer<? super Map.Entry<K,V>> action) { return advance(ENTRIES, action); }
         public int characteristics() {
             return (fence < 0 || est == map.size ? Spliterator.SIZED : 0) | Spliterator.DISTINCT;
         }
@@ -1752,7 +1839,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
          */
         static <K,V> void moveRootToFront(Object[] tab, TreeNode<K,V> root) {
             int n;
-            if (root != null && tab != null && (n = tab.length >> 1) > 0) {
+            if (root != null && tab != null && (n = homes(tab)) > 0) {
                 int index = ((n - 1) & root.hash) << 1;
                 TreeNode<K,V> first = (TreeNode<K,V>)tab[index];
                 if (root != first) {
@@ -1952,7 +2039,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         final void removeTreeNode(Object[] tab,
                                   boolean movable) {
             int n;
-            if (tab == null || (n = tab.length >> 1) == 0)
+            if (tab == null || (n = homes(tab)) == 0)
                 return;
             int index = ((n - 1) & hash) << 1;
             TreeNode<K,V> first = (TreeNode<K,V>)tab[index], root = first, rl;
@@ -2052,12 +2139,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
          * or untreeifies if now too small. Called only from resize;
          * see above discussion about split bits and indices.
          *
-         * @param mt metadata of the new table
+         * @param map the map, with its new table
          * @param tab cells of the new table
          * @param index the index of the table being split
          * @param bit the bit of hash to split on
          */
-        final void split(long[] mt, Object[] tab, int index, int bit, java.util.ArrayList<Node<K,V>> late) {
+        final void split(HashMap<K,V> map, int index, int bit) {
             TreeNode<K,V> b = this;
             // Relink into lo and hi lists, preserving order
             TreeNode<K,V> loHead = null, loTail = null;
@@ -2084,21 +2171,20 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 }
             }
 
-            place(loHead, lc, hiHead != null, mt, tab, index, late);
-            place(hiHead, hc, loHead != null, mt, tab, index + bit, late);
+            place(map, loHead, lc, hiHead != null, index);
+            place(map, hiHead, hc, loHead != null, index + bit);
         }
 
         /** Puts one half of a split bin into the new table: as a tree, or as plain cells if it is small. */
-        private static <K,V> void place(TreeNode<K,V> head, int count, boolean retreeify, long[] mt, Object[] tab, int index,
-                                        java.util.ArrayList<Node<K,V>> late) {
+        private static <K,V> void place(HashMap<K,V> map, TreeNode<K,V> head, int count, boolean retreeify, int index) {
             if (head == null)
                 return;
             if (count <= UNTREEIFY_THRESHOLD)
-                spread(head, mt, tab, late);
+                map.addAll(head);
             else {
-                set(mt, tab, index, BIN, head, null);
+                set(map.meta, map.cells, index, BIN, head, null);
                 if (retreeify)
-                    head.treeify(tab);
+                    head.treeify(map.cells);
             }
         }
 

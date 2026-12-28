@@ -8,7 +8,7 @@ public class ProtoBench {
   @Param({"12","1000","100000","1000000","10000000"}) int n;
   @Param({"INT_DENSE","INT_RAND","STRING"}) String keys;
   Object[] in; PMap m; Object[] hitQ, missQ; int pos;
-  static PMap make(String s){ return switch(s){ case "JDK"->new Jdk(); case "LP"->new Linear(); case "SW"->new Swiss(); case "DL0"->new DenseLinear(0,false); case "DL0M"->new DenseLinear(0,true); case "DL1M"->new DenseLinear(1,true); case "DC"->new DenseChain(); case "DC2"->new DenseChain2(); case "HC"->new Home(); default->throw new Error(s);}; }
+  static PMap make(String s){ return switch(s){ case "JDK"->new Jdk(); case "LP"->new Linear(); case "SW"->new Swiss(); case "DL0"->new DenseLinear(0,false); case "DL0M"->new DenseLinear(0,true); case "DL1M"->new DenseLinear(1,true); case "DC"->new DenseChain(); case "DC2"->new DenseChain2(); case "HC"->new Home(); case "NEW"->new New(); case "OC"->new Overflow(); case "OQ"->new Overflow(16,2); case "OW"->new OverflowWalk(16,2); case "OV"->new OverflowWalk(16,3); default->throw new Error(s);}; }
   static Object key(String t,int i){ return switch(t){ case "INT_DENSE"->Integer.valueOf(i); case "INT_RAND"->Integer.valueOf(i*0x2545F491+77); case "STRING"->"user:"+i; default->throw new Error(t);}; }
   record Rec(int a,String b){}
   /** Gives every implementation the megamorphic hashCode/equals profile HashMap has in real applications. Without this, fresh

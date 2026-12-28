@@ -6,7 +6,8 @@ package proto;
  *  meta[c] = link<<32 | hash; link: 0 = empty cell, <0 = last in chain, else next cell + 1. Iteration order = java.util.HashMap's. */
 public final class Home implements PMap {
   static final long END=1L<<63, HM=0xFFFFFFFFL;
-  long[] meta=new long[16]; Object[] kv=new Object[32]; int size, rover;
+  long[] meta; Object[] kv; int size, rover;
+  Home(){ this(16); } Home(int c){ meta=new long[c]; kv=new Object[2*c]; }
   static int spread(int h){ return h^(h>>>16); }
   public Object get(Object key){ int h=spread(key.hashCode()); long[] mt=meta; int mask=mt.length-1, i=h&mask; long m=mt[i];
     if((((int)m^h)&mask)!=0) return null; // foreign occupant

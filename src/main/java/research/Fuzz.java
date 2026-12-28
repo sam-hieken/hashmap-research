@@ -1,6 +1,7 @@
 package research;
 
 import java.util.*;
+import java.util.function.Consumer;
 
 /**
  * Differential fuzzer: java.util.HashMap against research.HashMap. Compares results, exceptions, iteration order after every few steps,
@@ -31,6 +32,24 @@ public class Fuzz {
         return new K(id, h);
     }
 
+    /** Whether java.util.HashMap has a tree bin; null if java.util is not opened (--add-opens java.base/java.util=ALL-UNNAMED). */
+    static Boolean hasTree(Map<?, ?> m) {
+        try {
+            var f = java.util.HashMap.class.getDeclaredField("table");
+            f.setAccessible(true);
+            Object[] t = (Object[])f.get(m);
+            if (t != null) for (Object e : t) if (e != null && e.getClass().getSimpleName().equals("TreeNode")) return true;
+            return false;
+        } catch (ReflectiveOperationException | RuntimeException e) { return null; }
+    }
+
+    static String difference(String p, String q) {
+        int i = 0;
+        while (i < p.length() && i < q.length() && p.charAt(i) == q.charAt(i)) i++;
+        i = Math.max(0, i - 60);
+        return "at " + i + ": " + p.substring(i, Math.min(p.length(), i + 160)) + "  <>  " + q.substring(i, Math.min(q.length(), i + 160));
+    }
+
     public static void main(String[] a) {
         int seeds = a.length > 0 ? Integer.parseInt(a[0]) : 2000, steps = a.length > 1 ? Integer.parseInt(a[1]) : 3000;
         int first = a.length > 2 ? Integer.parseInt(a[2]) : 0;
@@ -46,7 +65,7 @@ public class Fuzz {
             for (int s = 0; s < steps; s++) {
                 Object k = key(r, range, bits);
                 Object v = r.nextInt(12) == 0 ? null : r.nextInt(100);
-                int n = r.nextInt(22 + 2 * removeBias), z = r.nextInt();
+                int n = r.nextInt(26 + 2 * removeBias), z = r.nextInt();
                 Op op = switch (n) {
                     case 0, 1, 2, 3 -> m -> m.put(k, v);
                     case 4 -> m -> m.putIfAbsent(k, v);
@@ -75,7 +94,7 @@ public class Fuzz {
                     case 18 -> m -> { if ((z & 63) == 0) m.clear(); else if ((z & 63) == 1) m.putAll(new java.util.TreeMap<>(Map.of(1, 2, 3, 4))); return m.size(); };
                     case 19 -> m -> { m.keySet().forEach(q -> { if ((z & 15) == 0) m.put("new" + z, 1); }); return null; };
                     case 20 -> m -> { Iterator<Map.Entry<Object, Object>> it = m.entrySet().iterator(); it.next(); m.remove(k); return it.next().toString(); };
-                    case 21 -> bits < 32 || (z & 7) != 0 ? m -> m.get(k) : m -> { // entries kept across moves and resizes (without trees, where HashMap's entries go stale)
+                    case 21 -> bits < 32 || lf > 1 || (z & 7) != 0 || hasTree(x) != Boolean.FALSE ? m -> m.get(k) : m -> { // entries kept across moves and resizes (not when bins turn into trees: there HashMap's entries go stale)
                         List<Map.Entry<Object, Object>> kept = new ArrayList<>(m.entrySet()); Random q = new Random(z);
                         for (int i = q.nextInt(40); i > 0; i--) { int id = 5000 + q.nextInt(3000); m.put(new K(id, id * 0x9E3779B9), i); }
                         for (Map.Entry<Object, Object> e : kept) if (q.nextInt(3) == 0) m.put(e.getKey(), q.nextInt(9));
@@ -83,14 +102,28 @@ public class Fuzz {
                         for (Map.Entry<Object, Object> e : kept) if (q.nextInt(3) == 0) before += e.setValue(q.nextInt(9));
                         return before + m;
                     };
+                    case 22, 23, 24 -> m -> { // a compute method can make the table grow while a traversal goes on, and that is no concurrent modification
+                        int grow = z & 31; for (int i = 0; i < grow; i++) { int id = 9000 + (z >>> 8) % 1000 + i; m.computeIfAbsent(new K(id, id * 0x9E3779B9), q -> 1); }
+                        StringBuilder sb = new StringBuilder(); int[] c = {0}; int at = 1 + (z >>> 5 & 7);
+                        Consumer<Object> visit = e -> { sb.append(e); if (++c[0] == at) m.merge(m.keySet().iterator().next(), 5, (o, w) -> w); };
+                        try {
+                            if (n == 22) for (Object e : m.entrySet()) visit.accept(e + "");
+                            else if (n == 23) { if ((z & 32) == 0) m.forEach((p, q) -> visit.accept(p + "=" + q)); else m.replaceAll((p, q) -> { visit.accept(p); return q; }); }
+                            else { Spliterator<Object> sp = m.keySet().spliterator(); for (int i = z >>> 10 & 7; i > 0; i--) sp.tryAdvance(visit); if ((z & 64) == 0) sp.forEachRemaining(visit); else while (sp.tryAdvance(visit)) { } }
+                        } catch (ConcurrentModificationException e) { sb.append(e); }
+                        return sb.toString();
+                    };
+                    case 25 -> m -> { // how many mappings are visited before a structural change is reported
+                        int[] c = {0}; try { if ((z & 1) == 0) m.forEach((p, q) -> { if (++c[0] == 3) m.put("x" + z, 1); }); else m.values().forEach(q -> { if (++c[0] == 3) m.put("x" + z, 1); }); }
+                        catch (ConcurrentModificationException e) { return c[0]; } return -c[0]; };
                     default -> m -> m.remove(k);
                 };
                 Object p = attempt(op, x), q = attempt(op, y);
-                if (!Objects.equals(p, q)) throw new Error("seed " + seed + " step " + s + " op " + n + ": " + p + " <> " + q);
+                if (!Objects.equals(p, q)) throw new Error("seed " + seed + " step " + s + " op " + n + " (lf " + lf + ", kind " + kind + ", cap " + cap + ", bits " + bits + ", size " + x.size() + ", modulo " + (z & 63) + ", tree " + hasTree(x) + "): " + difference("" + p, "" + q));
                 if (x.size() != y.size()) throw new Error("size, seed " + seed + " step " + s + " op " + n);
                 if ((s & 7) == 0) {
                     if (!Arrays.equals(x.keySet().toArray(), y.keySet().toArray()) || !new ArrayList<>(x.values()).equals(new ArrayList<>(y.values())))
-                        throw new Error("order, seed " + seed + " step " + s + " op " + n + "\n" + x + "\n" + y);
+                        throw new Error("order, seed " + seed + " step " + s + " op " + n + ": " + difference("" + x, "" + y));
                 }
             }
             Map<Object, Object> cx = (Map<Object, Object>)((java.util.HashMap<Object, Object>)x).clone(), cy = (Map<Object, Object>)y.clone();
