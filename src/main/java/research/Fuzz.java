@@ -102,6 +102,21 @@ public class Fuzz {
             for (int i = 200; i < 206; i++) m.put(new K(i, 5 + 64 * q.nextInt(4)), i);
         }
         check(x.toString().equals(y.toString()), "shrunk tree: " + x + " " + y);
+        // a copy of a map with a chain of 9 in 32 buckets: inserting one by one would double the capacity once more
+        x = new java.util.HashMap<>(); y = new HashMap<>();
+        for (Map<Object, Object> m : List.of(x, y)) { for (int i = 0; i < 9; i++) m.put(new K(i, 32 * i), i); for (int i = 10; i < 14; i++) m.put(new K(i, i), i); }
+        check(new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()), "copy with a long chain");
+        // the table grows during an iteration, without a modCount change, at any position, especially between two groups of 64 buckets
+        int at = r.nextBoolean() ? 45 + r.nextInt(5) : 1 + r.nextInt(49), bits = r.nextInt();
+        List<String> seen = new ArrayList<>();
+        for (Map<Object, Object> m : List.of(new java.util.HashMap<Object, Object>(64), new HashMap<Object, Object>(64))) {
+            for (int i = 0; i < 48; i++) m.put(new K(i, 15 + i + (bits >>> i & 1) * 64), i);
+            m.computeIfAbsent(new K(48, 63), q -> 48); // 49 mappings: the next compute method resizes
+            StringBuilder sb = new StringBuilder(); int k = 0;
+            for (Object o : m.keySet()) { sb.append(o); if (++k == at) m.merge(new K(0, 15 + (bits & 1) * 64), 0, (o1, o2) -> o2); if (k > 200) break; }
+            seen.add(sb.toString());
+        }
+        check(seen.get(0).equals(seen.get(1)), "grown during iteration at " + at + ": " + seen);
         // keys whose hash code changes while they are in the map: copies are repaired
         List<Changing> ks = new ArrayList<>();
         x = new java.util.HashMap<>(); y = new HashMap<>();

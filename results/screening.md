@@ -1,5 +1,7 @@
 # Screening results: five prototypes vs java.util.HashMap
 
+> **Outdated**, see `interim-second-session.md`: `build` and `iterate` rows for small n are flawed (same keys every time), and small-map code paths had an unrealistic type profile.
+
 **Exploratory only.** 1 fork, 3x300 ms warmup, 4x300 ms measurement, one key type per JVM. Use it to choose a direction, not to claim speedups.
 Units: ns/op; `build` and `iterate` are ns per entry. `(x)` is relative to JDK, lower is better.
 

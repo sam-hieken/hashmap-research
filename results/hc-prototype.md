@@ -1,5 +1,8 @@
 # HC prototype vs java.util.HashMap
 
+> **Outdated.** The design (HC) was replaced (`docs/design/03-overflow-cells.md`), and the `build`, `churn` and `iterate` rows for small n are flawed: the same keys every time
+> let the branch predictor learn them. See `interim-second-session.md`.
+
 Measured on the prototype `proto.Home` (exact iteration order; no trees, null keys, modCount, small-map mode or views), **not** on the full map.
 All implementations had a polluted type profile, 8 GB pre-touched heap, G1. ns/op; `build` and `iterate` per entry. Ratio to JDK, lower is better.
 Sizes 1500 and 1500000 are just below a resize (load 0.72), the worst case for collisions.

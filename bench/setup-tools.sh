@@ -1,0 +1,16 @@
+#!/bin/bash
+# Installs what this repo needs on a fresh Ubuntu 24.04 machine (as root), then builds everything once. About 3 minutes.
+set -e; cd "$(dirname "$0")/.."
+java -version 2>&1 | grep -q '"25' || { apt-get update -qq; apt-get install -y openjdk-25-jdk-headless; }
+command -v mvn > /dev/null || apt-get install -y maven
+unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+[ -f target/benchmarks.jar ] || mvn -q -DskipTests package
+bench/build.sh
+if [ "$1" = profiler ]; then # for bench/prof.sh: perf, and OpenJDK's disassembler plugin (the one packaged by Ubuntu does not work with JDK 25)
+  apt-get install -y linux-tools-generic libcapstone-dev gcc
+  t=target/tools; mkdir -p $t; ln -sf "$(ls -d /usr/lib/linux-tools-*/perf | tail -1)" $t/perf
+  for f in capstone/hsdis-capstone.c hsdis.h; do curl -sSfL -o "$t/$(basename $f)" "https://raw.githubusercontent.com/openjdk/jdk/jdk-25%2B36/src/utils/hsdis/$f"; done
+  i="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")/include"
+  gcc -O1 -fPIC -shared -w -DCAPSTONE_ARCH=CS_ARCH_X86 -DCAPSTONE_MODE=CS_MODE_64 -I$t -I"$i" -I"$i/linux" -I/usr/include/capstone -o $t/hsdis-amd64.so $t/hsdis-capstone.c -lcapstone
+fi
+echo ready

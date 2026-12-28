@@ -1,57 +1,105 @@
 # Handoff
 
-Read this first when resuming. Keep it current; it replaces conversation history.
+Read this first when resuming. It replaces conversation history: a fresh session needs nothing else. Keep it current.
 
-## Goal (from the repo owner)
+## 1. The task, from the repo owner
 
-1. Research how `HashMap` is implemented today (baseline: OpenJDK 25) and **why**; question every choice.
+1. Research very deeply how `HashMap` is implemented today (baseline: OpenJDK 25) and **why**; question every choice.
 2. Survey other hash maps (Java and other languages).
-3. Find improvements. For **every** idea ask: has someone tried it? If so, why isn't it standard?
-4. Implement the best one(s). The public contract must be **exactly** OpenJDK 25 `HashMap`'s
-   (parameters, returns, exceptions and when they are thrown): a drop-in nobody would notice, except for speed.
-5. Benchmark extensively against the baseline, especially at scale.
-6. Everything is written up in this repo, Markdown preferred. Sonnet subagents may do delegated work.
+3. Find improvements. For **every** idea ask at once: has someone tried it? If so, why isn't it standard? Prioritise what is most likely to bring performance.
+4. Implement the best one(s). The public contract must be **exactly** OpenJDK 25 `HashMap`'s (parameters, returns, exceptions and when they are thrown):
+   if it replaced the original, nobody would notice, except for performance.
+5. Benchmark **extensively** against the baseline and show noticeable improvements, **especially at scale**.
+6. Write everything up in this repo, Markdown preferred.
 
-## Baseline
+About the owner and how to work with them:
+- Not a data-structures expert (own words). Explain results in plain language; put numbers in small tables; say what is not done or not certain.
+- Subagents are welcome to save the lead's context: preferably **Sonnet**, Opus for complex parallel research. Give them self-contained jobs and ask for short reports.
+- This repo "is all yours": commit and push to `main` freely, no pull requests (none were asked for). Commit at every milestone, the container is temporary.
+- They ask for a handoff when the context fills up; then update this file.
 
-- Source: tag `jdk-25+36`, `src/java.base/share/classes/java/util/HashMap.java`
-- Runtime: OpenJDK 25.0.5.1 (Ubuntu), 4 vCPU Xeon @2.1 GHz (KVM), 15 GiB RAM, 2 MiB L2/core, 260 MiB shared L3.
-  It is a shared VM: never run two CPU-heavy jobs while benchmarking.
+## 2. Where things stand
 
-## State (2026-12-28, second session)
+**The candidate is finished as code and well tested, but its current version has never been timed.** That is the next thing to do.
 
-Done:
-- Research: `docs/research/01`-`04`. **04 is the important one**: the original 2009 mails explain why a redesign was rejected, and a 2009 post
-  sketches our design without code or measurements. Network access is now unrestricted (openjdk.org, arxiv.org etc. work), so [snippet] sources in 01-03 can be checked.
-- Direction changed from DC to **HC** ("home cell"): `docs/design/02-home-cell.md`.
-- Prototype `proto.Home` measured against HashMap: `results/hc-prototype.md`.
-- Full map `src/main/java/research/HashMap.java`: every public method, same iteration order. Differential fuzzer `research.Fuzz`.
-  8800 random runs (17.6M operations, including trees, load factors 0.25-5, iterator and spliterator use) agree with `java.util.HashMap`; eight bugs planted on purpose
-  are all caught. Not tested yet: serialization, OpenJDK's own tests, exact exception/call-count checklist, subclassing. The over-full-table code was only checked with a scratch build.
+| | State |
+|---|---|
+| Research (`docs/research/01`-`04`) | Done. 04 is the most important: why Doug Lea's 2009 redesign was rejected. Items marked `[snippet]` in 01-03 come from search snippets and could be verified (section 6) |
+| Design (`docs/design/03-overflow-cells.md`) | Current. 01 and 02 are superseded, but 01's contract checklist still applies |
+| Code (`src/main/java/research/HashMap.java`) | Complete, every public method. Its class comment explains the layout: read it before anything else in the code |
+| Fuzzer (`research.Fuzz`) | Passes, thousands of seeds x 2000 operations, including the structure of the table; 18 of 18 planted bugs are caught (`bench/mutate.py`) |
+| Contract test (`ContractTest`) | 1,109,399 scenarios, 0 mismatches; a handful of accepted differences are defined narrowly in the test and listed in design 03 |
+| Memory (`results/footprint.md`) | 0.52x-1.01x of HashMap for maps grown from empty (0.63x-1.23x with compact object headers). Up to ~3.7x for a big explicit capacity left almost empty |
+| OpenJDK's own tests, whole JVM on the new map (`jdkpatch/`) | See section 4 |
+| Speed | Only interim numbers, for older versions: `results/interim-second-session.md` |
+| README conclusions | Not written yet |
 
-**Main open problem:** builds of 1500+ entries are 1.2-1.8x *slower* than HashMap in the prototype, and churn is mixed. If this cannot be fixed, HC is a trade-off, not an improvement,
-and the README must say so.
+What the interim numbers suggest (to be confirmed or refuted by the final benchmarks): lookups 0.5x-1.0x, better with size, except misses in tiny maps (1.1x-1.2x); iteration 0.6x-0.8x;
+copies 0.6x-0.9x; builds around 1x (0.7x-1.3x depending on size, collector, keys); remove + put in tiny maps 1.2x-1.4x; under G1 a slow window for short-lived maps around 100,000 entries.
 
-Next steps:
-0. **Find out why builds are slow** (unproven guesses: G1 write barriers on key/value arrays, which are humongous when large, compare with `-XX:+UseParallelGC`;
-   copying and zeroing 16 bytes per cell at each resize; evictions; the double chain walk in `add`). Profile before changing anything.
-1. **Performance of the full map** (not measured yet; only the prototype was). Add it to the benchmarks as impl `NEW`, compare with the prototype, tune.
-   Suspects: `bulk()` lambdas, `CellEntry` allocation in `entrySet` loops, the 4 -> 8 -> 16 growth of small maps, `get` size for inlining, `putMapEntries`/`clone` (could copy arrays).
-2. Contract tests (good Sonnet subagent task): exceptions and messages, serialization both ways with the JDK's streams, `hashCode`/`equals` call counts, spliterator rules, subclassing, checklist in `docs/design/01-direction.md`.
-   Test `MAX_CELLS` paths by building a copy with a small `MAX_CELLS`.
-3. `java.base` patch (Sonnet or Opus subagent): rename package, `//@research` / `//@base` marker lines, `LinkedHashMap` with its own node table; run `upstream/test`, then compile a large code base with it.
-4. Memory (JOL), GC cost with a large live map, Serial/Parallel/G1/ZGC, `-XX:+UseCompactObjectHeaders`, 10M+ entries, sequential vs random access.
-5. Final benchmarks by a Sonnet subagent (one job at a time), README with conclusions, including the honest application-level estimate from 04.
+## 3. How we got here (so that nobody repeats it)
 
-## How to work here
+1. Screening of open addressing (LP, SwissTable), dense entries (DL, DC) and chaining prototypes: open addressing wins large hits but loses misses and small maps, and cannot keep HashMap's iteration order, on
+   which real programs depend.
+2. HC ("home cell"): the first mapping of a bucket in cell b of parallel arrays, collisions in free home cells. Fast lookups, but builds 1.2x-1.7x slower because of evictions and searches.
+3. Overflow cells instead (session 2): no evictions, no searches. Resizing and iteration find occupied buckets with bit masks instead of unpredictable branches.
+4. Small tables packed, with a 64-bit index of 16 x 4 bits.
+5. Hash and link packed into 32 bits, because 64 made maps bigger than HashMap's right after a resize.
 
-- Full build: `mvn -q -DskipTests package` (once, for the dependency jar). Fast rebuild: `bench/build.sh`.
-- Benchmark: `bench/run.sh <name> <jmh args>`; table: `python3 bench/table.py results/<name>.json [--per-n]`.
-  `-jvmArgsAppend` on the command line **replaces** the annotation's args: pass `-XX:+AlwaysPreTouch` and heap sizes explicitly.
-- Prefer `bench/ab.sh <name> <rounds> <jmh args>` + `python3 bench/ab.py [--per-n] results/<name>.r*.json`: it alternates implementations, because this VM's speed drifts by 50% and more. Trust ratios, not absolute times.
-- Every implementation must get the polluted type profile (`ProtoBench.pollute`), or fresh code gets an unfair inlining advantage.
-- `TreeNode` in `research/HashMap.java` is upstream code with table accesses adapted. Keep it that way.
-- Subagents: the owner prefers Sonnet for self-contained work, Opus for complex parallel research. Keep big outputs out of the lead's context.
-- Never benchmark in parallel, and do nothing CPU-heavy meanwhile. Everything else (builds, tests) may run in parallel.
-- `upstream/` holds unmodified OpenJDK files (GPLv2 + Classpath Exception, see `upstream/LICENSE`). Code derived from them must keep that header.
-- Push access works (granted 2026-12-28): `git push origin main`. Commit and push at every milestone, because the container is temporary. A `push negotiation failed` warning is harmless; confirm with `git ls-remote origin`.
+Traps we fell into, all documented in design 03: the same keys in every benchmark iteration; type profiles polluted for large maps only; methods above the JIT's 325-byte inlining limit
+(check with `javap -c`; hot ones are `putVal` 271, `find` 215, `putSmall` 184); benchmarks that throw all maps away; stale classes in the benchmark jar.
+
+## 4. Whole JVM on the new map: `jdkpatch/`
+
+PENDING-JDKPATCH
+
+## 5. Next steps, in this order
+
+1. **Time the current version** (nobody else on the machine). First a quick look, about 5 minutes in total, to see whether 32-bit metadata hurt or helped:
+   `T=250ms HEAP=2g bench/ab.sh q-small 2 'MapBench|BulkBench' -p keys=INT -p n=4,12,24` and `T=300ms bench/ab.sh q-large 2 'MapBench|BulkBench' -p keys=INT -p n=1500,100000,1000000`,
+   then `python3 bench/ab.py --per-n results/q-*.json`. If something is clearly worse than in the interim results, profile it (`bench/prof.sh`, `bench/hotlines.py`) and fix it before the long runs.
+   Known candidates for tuning: builds of 5-30 entries, `remove` + `put` in tiny maps, misses in tiny maps, first allocation of a large explicit capacity.
+2. **Final benchmarks** (good job for a Sonnet subagent, one JVM at a time, several hours of machine time are fine if split into runs of a few minutes): `bench.MapBench`, `bench.BulkBench`, `bench.WorkloadBench`;
+   keys INT and STRING (SEQ for a subset); n from 1 to 10,000,000 (`HEAP=9g`, STRING at 10M may need fewer repetitions); at least 5 alternating rounds; G1 for everything, Parallel, Serial and ZGC for a subset
+   (`JVM="-XX:+UseParallelGC"`), `-XX:+UseCompactObjectHeaders` for a subset, `-prof gc` for allocation rates. Commit raw JSON to `results/final/` and a readable `results/final.md`.
+3. **Applications**: the pair of JDK images from `jdkpatch/build.sh` (patched and unpatched) lets any program run on both. Measure `javac` on a large code base, and HashMap-heavy benchmarks from Renaissance (one jar from its
+   GitHub releases) or DaCapo. Expect 0-3%: `docs/research/04` quotes a study in which 33 of 43 programs spend under 3% of their CPU time in HashMap. Say so honestly.
+4. **GC cost**: pause times and marking with a large live map (e.g. 10M entries) for each collector. Flat arrays should help here; not measured.
+5. Finish what section 4 lists as open.
+6. **README with conclusions**: what is better, what is worse, by how much, for whom; for every idea "who tried it, why isn't it standard" (raw material: table in design 03, research 02-04); why the JDK might still
+   say no (entry identity, memory with compact headers, G1's humongous arrays, `LinkedHashMap` needs its own table, risk). Link every number to a results file.
+7. Optional: verify `[snippet]` sources; a `HashSet` view of the results (HashSet is a HashMap inside).
+
+## 6. How to work here
+
+**Setup on a fresh machine:** `bench/setup-tools.sh` (as root; installs JDK 25 and Maven if missing, builds everything). `bench/setup-tools.sh profiler` adds perf and a disassembler for `bench/prof.sh`.
+If the network refuses a host, the owner has allowed full network access before (openjdk.org, arxiv.org etc. worked); `gee.cs.oswego.edu` does not resolve.
+
+| Command | What it does | Time |
+|---|---|---|
+| `bench/build.sh` | Compiles everything into `target/fast` (deletes it first: do not run it while something uses it) | 10 s |
+| `bench/fuzz.sh [seeds] [steps] [first seed]` | Random differential test, 4 processes | 150 x 2000: 10 s |
+| `bench/contract.sh [part ...]` | Contract test, and the same with a tiny `MAX_CELLS` | 1-2 min |
+| `bench/mutate.py [bug ...]` | Plants bugs and checks that the fuzzer notices. After changes to HashMap.java, "ANCHOR" means: adapt the replacement | 1-2 min |
+| `bench/footprint.sh` | Memory per map with JOL | 30 s |
+| `bench/ab.sh <name> <rounds> <jmh args>`, `bench/ab.py [--per-n] files` | Benchmarks that alternate the implementations, and their table. Env: `T` iteration time, `HEAP`, `JVM` extra options | about 5 s per combination |
+| `bench/prof.sh <file> <jmh args>`, `bench/hotlines.py <file>` | Hot machine code, summed by source line | 30 s |
+
+Rules:
+- **After every change to `HashMap.java`: build, fuzz, contract test.** Commit only when all pass.
+- **Benchmarks need the machine for themselves.** 4 vCPUs of a shared host, whose speed drifts by 50% and more: trust ratios from alternating rounds, never absolute times, and never a single round if it matters.
+  Everything that is not a timing may run in parallel, but watch the memory (15 GB): running too much at once got a process killed.
+- JMH: `-jvmArgsAppend` on the command line replaces the annotation's arguments; `ab.sh` passes heap size and pre-touching.
+- `unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS` before running Java by hand here (the cloud environment sets proxies there; the scripts do it themselves).
+- `TreeNode` in `HashMap.java` is OpenJDK code with only the table accesses adapted. Keep it that way. Everything derived from OpenJDK keeps the GPLv2 + Classpath Exception header (`upstream/LICENSE`).
+- Lines marked `//@research` and `//@base` in `HashMap.java` drive `jdkpatch/generate.py`.
+- No personal data and no model names in the repo, apart from the commit trailer that the harness prescribes.
+
+## 7. Map of the repo
+
+- `upstream/`: unmodified OpenJDK sources and tests (tag `jdk-25+36`). Baseline: `upstream/src/java.base/share/classes/java/util/HashMap.java`; at run time OpenJDK 25.0.5.1 (Ubuntu).
+- `src/main/java/research/`: the candidate and its fuzzer. `src/test/java/research/`: contract test.
+- `src/main/java/bench/`: the final benchmark suite, written but **not run yet** (it compiles). Implementations are `JDK` and `NEW`.
+- `src/main/java/proto/`: prototypes and exploratory benchmarks. Kept as evidence; not maintained. Names: HC = `Home`, OC/OQ = `Overflow`, OW = `OverflowWalk`, D16 = `Dense16`, NEW = the full map.
+- `jdkpatch/`: the new map inside `java.base`.
+- `results/`: `interim-second-session.md` and `footprint.md` are current; `hc-prototype.md`, `screening.md` and the JSON files are older and partly flawed, as their headers say.
