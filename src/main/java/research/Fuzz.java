@@ -129,7 +129,7 @@ public class Fuzz {
             Map<Object, Object> cx = (Map<Object, Object>)((java.util.HashMap<Object, Object>)x).clone(), cy = (Map<Object, Object>)y.clone();
             if (!cx.toString().equals(cy.toString()) || !x.equals(y) || !y.equals(x) || !new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()))
                 throw new Error("copies, seed " + seed);
-            if (y.meta != null) for (int c = 0; c < y.meta.length; c++) if (y.meta[c] < 0) { if (y.cells[2 * c] instanceof HashMap.TreeNode) trees++; else bins++; }
+            if (y.meta != null && y.meta.length > HashMap.SMALL) for (int c = 0; c < y.meta.length; c++) if (y.meta[c] < 0) { if (y.cells[2 * c] instanceof HashMap.TreeNode) trees++; else bins++; }
         }
         System.out.println(seeds + " seeds x " + steps + " steps agree; final maps held " + bins + " list bins and " + trees + " trees");
     }
