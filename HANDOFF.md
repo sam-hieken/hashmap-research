@@ -55,7 +55,7 @@ PENDING-JDKPATCH
 
 ## 5. Next steps, in this order
 
-1. **Time the current version** (nobody else on the machine). First a quick look, about 5 minutes in total, to see whether 32-bit metadata hurt or helped:
+1. **Time the current version** (nobody else on the machine). First a quick look, about 25 minutes in total (14 benchmarks x 2 implementations x 3 sizes x 2 rounds, twice; leave some out to be faster), to see whether 32-bit metadata hurt or helped:
    `T=250ms HEAP=2g bench/ab.sh q-small 2 'MapBench|BulkBench' -p keys=INT -p n=4,12,24` and `T=300ms bench/ab.sh q-large 2 'MapBench|BulkBench' -p keys=INT -p n=1500,100000,1000000`,
    then `python3 bench/ab.py --per-n results/q-*.json`. If something is clearly worse than in the interim results, profile it (`bench/prof.sh`, `bench/hotlines.py`) and fix it before the long runs.
    Known candidates for tuning: builds of 5-30 entries, `remove` + `put` in tiny maps, misses in tiny maps, first allocation of a large explicit capacity.
