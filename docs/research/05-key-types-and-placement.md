@@ -89,6 +89,30 @@ gets node-then-key adjacency for free from depth-first copying. A flat table hol
 keys tend to be laid out in the order the array is scanned, not next to any per-entry object. We checked the first part by
 printing object addresses: node and key share a page in 99% of the cases, see `results/lookups.md`, section 2.
 
+## D. G1 and big reference arrays
+
+- **JDK 25:** an array over half a region is humongous: own contiguous regions, counted as old. Only
+  primitive arrays can be reclaimed early at a young pause; a dead `Object[]` waits for the Remark pause of a
+  marking cycle or a full GC. [read] [S24] [S25]
+- **JDK 26, the key change:** eager reclaim now covers humongous objects with references (JDK-8048180). [read]
+  [S26] [S27] Conditions in the source: not pinned, complete remembered set with very few entries, and during
+  marking an `Object[]` allocated before marking began is still excluded. [read] [S27]
+- *(inference)* The pause that frees a dead array may still scan its dirty cards, keeping young keys alive once more.
+- **JDK 26, JEP 522:** a second card table removes most synchronisation between application and refinement
+  threads, so reference stores are cheaper (the old barrier was about 50 instructions). Stores into old or
+  humongous arrays still mark cards; same-region, null and already-marked stores are skipped. Extra memory
+  0.2% of the heap. [read] [S28] ([S29] [snippet])
+- **JDK 27:** fixes humongous objects kept alive by weak references (JDK-8378331, JDK-8378336); G1 becomes
+  the default in all environments ([snippet]). [read] [S30]
+- **Region size and threshold:** no change found. Default is about heap/2048, a power of two, 1-32 MB
+  ergonomically (up to 512 MB by flag). The guide says "at least half a region"; the code tests strictly
+  greater. [read] [S25] [S31]
+- **JDK 28:** I found no change or announced plan for humongous arrays (two searches, not proof).
+- **Advice:** nothing specific to data structures found. General: raise `-XX:G1HeapRegionSize` so arrays stay
+  below half a region; space left in a humongous object's last region is wasted until it dies. [read] [S25]
+- *(inference)* For a map, splitting the table into chunks below the threshold avoids this on JDK 25, at the
+  cost of an extra load per access.
+
 ## Sources
 
 - S1 HashMap.java: https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/java/util/HashMap.java
@@ -114,3 +138,11 @@ printing object addresses: node and key share a page in 99% of the cases, see `r
 - S21 https://shipilev.net/jvm/anatomy-quarks/11-moving-gc-locality/
 - S22 https://www.cs.utexas.edu/~mckinley/papers/oor-oopsla-2004.pdf
 - S23 https://www.cs.cmu.edu/~fp/courses/15411-f14/misc/wilson94-gc.pdf
+- S24 JDK 25 source: https://github.com/openjdk/jdk/blob/jdk-25-ga/src/hotspot/share/gc/g1/g1YoungCollector.cpp
+- S25 JDK 25 G1 tuning guide: https://docs.oracle.com/en/java/javase/25/gctuning/garbage-first-g1-garbage-collector1.html
+- S26 https://tschatzl.github.io/2026/02/26/jdk26-g1-serial-parallel-gc-changes.html
+- S27 JDK master source (also `g1CollectedHeap.cpp`): https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/g1/g1YoungCollector.cpp
+- S28 https://tschatzl.github.io/2025/02/21/new-write-barriers.html
+- S29 JEP 522: https://openjdk.org/jeps/522
+- S30 https://tschatzl.github.io/2026/08/10/jdk27-g1-serial-parallel-gc-changes.html
+- S31 https://github.com/openjdk/jdk/blob/master/src/hotspot/share/gc/g1/g1HeapRegionBounds.hpp

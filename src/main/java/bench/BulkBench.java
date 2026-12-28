@@ -20,7 +20,14 @@ public class BulkBench {
     @Param({"INT", "STRING"}) String keys;
     @Param({"1", "4", "12", "24", "100", "1500", "20000", "100000", "1000000", "10000000"}) int n;
 
+    /**
+     * Whether the keys are long-lived objects, which the collector no longer moves. If not, they stay in the young generation at first, and every collection
+     * has to update all references to them, also those from maps that are garbage but whose arrays have not been freed yet.
+     */
+    @Param("true") boolean oldKeys;
+
     Object[] all;
+    int[] ids;
     int count, at;
 
     @Setup
@@ -28,6 +35,9 @@ public class BulkBench {
         Maps.warmUpWithMixedKeys(impl);
         count = Math.max(1, POOL / n);
         all = Maps.keys(keys, 0, count * n, new SplittableRandom(42));
+        ids = Maps.shuffled(count * n, new SplittableRandom(42));
+        if (oldKeys)
+            System.gc();
     }
 
     int next() {
@@ -44,6 +54,15 @@ public class BulkBench {
     @Benchmark
     public Object build() {
         return fill(Maps.create(impl));
+    }
+
+    /** Keys and values are created just before they are inserted, as when reading a file. */
+    @Benchmark
+    public Object buildNewKeys() {
+        Map<Object, Object> m = Maps.create(impl);
+        for (int i = next() * n, end = i + n; i < end; i++)
+            m.put(Maps.key(keys, ids[i]), Maps.value(i));
+        return m;
     }
 
     @Benchmark

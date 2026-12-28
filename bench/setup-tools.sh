@@ -13,4 +13,10 @@ if [ "$1" = profiler ]; then # for bench/prof.sh: perf, and OpenJDK's disassembl
   i="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")/include"
   gcc -O1 -fPIC -shared -w -DCAPSTONE_ARCH=CS_ARCH_X86 -DCAPSTONE_MODE=CS_MODE_64 -I$t -I"$i" -I"$i/linux" -I/usr/include/capstone -o $t/hsdis-amd64.so $t/hsdis-capstone.c -lcapstone
 fi
+# JDK 27 (Eclipse Temurin), to see what newer garbage collectors change: bench/setup-tools.sh jdk27, then e.g. JAVA=target/tools/jdk27/bin/java bench/gc.sh ...
+if [ "$1" = jdk27 ] && [ ! -x target/tools/jdk27/bin/java ]; then
+  mkdir -p target/tools/jdk27; f=$(mktemp)
+  curl -sSfL -o "$f" "https://api.adoptium.net/v3/binary/latest/27/ga/linux/x64/jdk/hotspot/normal/eclipse"
+  tar xzf "$f" -C target/tools/jdk27 --strip-components=1; rm "$f"
+fi
 echo ready
