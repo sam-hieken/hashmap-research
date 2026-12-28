@@ -66,7 +66,7 @@ Source shorthand:
 - June/July 2009: ["Faster HashMap implementation"](https://mail.openjdk.org/pipermail/core-libs-dev/2009-July/001969.html) [snippet]. Lea: cache misses "completely dominate performance" for large maps; the aim was fewer indirections. He estimated about 84% reads, 15% add/modify, 1% remove.
 - Compatibility rule in that discussion: you "cannot cause programs that used to work, to fail in JDK updates" ([June post](https://mail.openjdk.org/pipermail/core-libs-dev/2009-June/001859.html) [snippet]).
 - October 2009: [reply by "Alex"](https://mail.openjdk.org/pipermail/core-libs-dev/2009-October/003106.html) [snippet] sketching an open-hash design with an `int[] indexTable` packing a next index and hash bits, alongside an `Object[]` key/value array. Snippets disagree on whether the three-array sketch is Alex's or Lea's. Lea had a preliminary "HashMapV6" with smaller changes.
-- Outcome: JDK 7 `HashMap` (HM7) is still classic chaining, so it did not land. **Why is unknown to me.**
+- Outcome: JDK 7 `HashMap` (HM7) is still classic chaining, so it did not land. **Why: see `04-why-the-2009-redesign-did-not-land.md`** (written later, from the original posts).
 
 **Open addressing, Robin Hood, SwissTable.** I found no OpenJDK proposal, JEP or review to change `HashMap` this way. Not finding one does not show none exists.
 
@@ -94,7 +94,7 @@ Source shorthand:
 ## Could not verify
 
 - Any engineer's explanation of why `HashMap` is not open-addressed. Nothing found from Marks, Buchholz, Duigou, Christian, Sandoz (beyond the Vector thread), Valeev, Redestad or Shipilev.
-- Martin Buchholz's part in the 2009 threads. "Alex" = Alex Yakovlev (surname not seen). Why the 2009 work did not land.
+- Martin Buchholz's part in the 2009 threads. "Alex" = Alex Yakovlev (surname not seen). Why the 2009 work did not land (**now answered**, see 04).
 - `YHashMap`; Roger Riggs as author of the map prototypes. His one Valhalla item found was about `Optional` becoming a value class.
 - Who removed alternative hashing, and the changeset.
 - JDK 1.2 and 1.4 source (not reachable); the 1.2 indexing method.
@@ -113,7 +113,7 @@ Source shorthand:
 | Tree bins in WeakHashMap | JDK 8 | Rejected | Microbenchmark slowdown |
 | Lazy table | 7u40 | Shipped | Empty-map footprint |
 | Shrink on removal | Discussed 2007 | Not in JDK | No rationale found |
-| Indirect/open-hash layout (`int[]` index) | Lea, "Alex", 2009 | Did not land | Unknown |
+| Indirect/open-hash layout (`int[]` index) | Lea, Alex Yakovlev, 2009 | Did not land | Gains judged too small for the compatibility costs, see 04 |
 | SwissTable via Vector API | Prototype, panama-dev 2023 | Not adopted | Lookup slower than HashMap when reported |
 | Flattened inline entry in table | Valhalla (XHashMap) | Prototype only | Needs value classes; no trees; wrappers for Entry |
 | Open addressing with value types | Kuksenko (Valhalla) | Experiment | Linear probing slow when dense |

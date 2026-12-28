@@ -4,7 +4,7 @@ import org.openjdk.jmh.annotations.*; import java.util.concurrent.TimeUnit;
 @State(Scope.Thread) @BenchmarkMode(Mode.AverageTime) @OutputTimeUnit(TimeUnit.NANOSECONDS)
 @Warmup(iterations=4,time=1) @Measurement(iterations=4,time=1) @Fork(value=1,jvmArgsAppend={"-Xms10g","-Xmx10g","-XX:+AlwaysPreTouch"})
 public class ProtoBulk {
-  @Param({"JDK","LP","SW","DL0","DL0M","DL1M","DC"}) String impl;
+  @Param({"JDK","LP","SW","DL0","DL0M","DL1M","DC","DC2","HC"}) String impl;
   @Param({"12","1000","100000","1000000","10000000"}) int n;
   @Param({"INT_DENSE","INT_RAND","STRING"}) String keys;
   Object[] in; PMap m; int pos;
