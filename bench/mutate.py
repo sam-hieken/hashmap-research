@@ -23,6 +23,13 @@ BUGS = {
  'threshold': ('if (++size > threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, c,', 'if (++size >= threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, c,'),
  'entry_moved': ('Object v = inPlace(t) ? t[slot + 1] : map.getSame(hash, key, (V)value);', 'Object v = inPlace(t) ? t[slot + 1] : value;'),
  'leaked_reference': ('            set(mt, t, c, mt[n], t[n << 1], t[(n << 1) + 1]);\n            release(mt, t, n);', '            set(mt, t, c, mt[n], t[n << 1], t[(n << 1) + 1]);\n            mt[n] = mt[mt.length - 1]; mt[mt.length - 1] = n;'),
+ 'integers_put': ('        noteKey(key);\n        ++modCount;\n        if (++size > threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, c,', '        ++modCount;\n        if (++size > threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, c,'),
+ 'integers_small': ('        noteKey(key);\n        ++modCount;\n        if (++size > threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, last,', '        ++modCount;\n        if (++size > threshold || n >= TREEIFY_THRESHOLD)\n            addAndGrow(h, last,'),
+ 'integers_bin': ('        noteKey(key);\n        Object[] t = cells;', '        Object[] t = cells;'),
+ 'integers_compute': ('        noteKey(key);\n        int[] mt = meta;', '        int[] mt = meta;'),
+ 'integers_copy': ('                    loadFactor = o.loadFactor;\n', ''),
+ 'integers_other_key': ('(loadFactor > 0 && key instanceof Integer)', '(loadFactor > 0)'),
+ 'integers_null_key': ('if (!(key instanceof Integer) && loadFactor > 0)', 'if (key != null && !(key instanceof Integer) && loadFactor > 0)'),
  'clear_free_list': ('                mt[n - 2] = mask(mt) + 1;\n                mt[n - 1] = 0;', '                mt[n - 2] = mask(mt) + 1;'),
 }
 source = open(SRC + 'HashMap.java').read()

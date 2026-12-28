@@ -32,6 +32,16 @@ public class Fuzz {
         return new K(id, h);
     }
 
+    /**
+     * For maps with Integer keys, which have code of their own: k as an Integer with the same hash. Sometimes, and rarely if it is to be inserted, k itself or
+     * null: keys that are no Integers but have the hash of one.
+     */
+    @SuppressWarnings("removal")
+    static Object integer(Random r, Object k, boolean insert) {
+        int h = k == null ? 0 : k.hashCode();
+        return r.nextInt(insert ? 500 : 4) != 0 ? new Integer(h) : h == 0 ? null : k;
+    }
+
     /** Whether java.util.HashMap has a tree bin; null if java.util is not opened (--add-opens java.base/java.util=ALL-UNNAMED). */
     static Boolean hasTree(Map<?, ?> m) {
         try {
@@ -56,6 +66,7 @@ public class Fuzz {
         Object[] t = m.cells;
         if (mt == null) return;
         int cap = m.capacity(), found = 0;
+        if (m.loadFactor > 0) for (Object k : m.keySet()) check(k instanceof Integer, "not only Integers");
         BitSet used = new BitSet();
         for (int b = 0; b < cap; b++) {
             int c = HashMap.firstCell(mt, b);
@@ -102,6 +113,19 @@ public class Fuzz {
             for (int i = 200; i < 206; i++) m.put(new K(i, 5 + 64 * q.nextInt(4)), i);
         }
         check(x.toString().equals(y.toString()), "shrunk tree: " + x + " " + y);
+        // only Integers, some of them in a tree; then a key that is none, with the hash of one of them, goes into that tree, which becomes a chain again
+        x = new java.util.HashMap<>(64); y = new HashMap<>(64);
+        int other = r.nextInt(12), end = r.nextInt(12);
+        List<StringBuilder> log = List.of(new StringBuilder(), new StringBuilder());
+        for (Map<Object, Object> m : List.of(x, y)) {
+            StringBuilder sb = log.get(m == x ? 0 : 1);
+            for (int i = 0; i < 12; i++) m.put(5 + 64 * i, i);
+            m.put(new K(1, 5 + 64 * other), "K");
+            if (m == y) validate((HashMap<?, ?>)m);
+            for (int i = 0; i < 12; i++) if (i != end) { m.remove(5 + 64 * i); sb.append(m.get(5 + 64 * other)).append(m.get(new K(1, 5 + 64 * other))).append(m); }
+        }
+        validate((HashMap<?, ?>)y);
+        check(log.get(0).toString().equals(log.get(1).toString()), "another key in a tree of Integers: " + log);
         // a copy of a map with a chain of 9 in 32 buckets: inserting one by one would double the capacity once more
         x = new java.util.HashMap<>(); y = new HashMap<>();
         for (Map<Object, Object> m : List.of(x, y)) { for (int i = 0; i < 9; i++) m.put(new K(i, 32 * i), i); for (int i = 10; i < 14; i++) m.put(new K(i, i), i); }
@@ -140,9 +164,10 @@ public class Fuzz {
             HashMap<Object, Object> y = kind == 0 ? new HashMap<>() : kind == 1 ? new HashMap<>(cap) : new HashMap<>(cap, lf);
             int range = 2 << r.nextInt(12), bits = new int[]{0, 2, 4, 8, 16, 32, 32, 33}[r.nextInt(8)], removeBias = 1 + r.nextInt(4);
             for (int s = 0; s < steps; s++) {
-                Object k = key(r, range, bits);
+                Object anyKey = key(r, range, bits);
                 Object v = r.nextInt(12) == 0 ? null : r.nextInt(100);
                 int n = r.nextInt(27 + 2 * removeBias), z = r.nextInt();
+                Object k = seed % 3 == 2 ? integer(r, anyKey, n < 9 || n >= 12 && n < 26 && n != 17) : anyKey;
                 Op op = switch (n) {
                     case 0, 1, 2, 3 -> m -> m.put(k, v);
                     case 4 -> m -> m.putIfAbsent(k, v);

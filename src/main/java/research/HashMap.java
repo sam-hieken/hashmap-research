@@ -28,6 +28,7 @@ package research;
 import java.io.IOException;
 import java.io.InvalidObjectException;
 import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.io.Serializable;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -213,7 +214,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     transient int modCount;
     /** Same meaning as in java.util.HashMap: next size at which to resize, or the initial capacity while no table is allocated. */
     int threshold;
-    /** Final in java.util.HashMap; not here, so that readObject needs no Unsafe. */
+    /**
+     * The load factor; negative as soon as a key was inserted that is not an Integer, see {@link #isEqual}. A boolean field of its own would make every map
+     * 8 bytes bigger. So: ask {@link #loadFactor()} for the load factor. (Final in java.util.HashMap; not here, for this reason and for readObject.)
+     */
     float loadFactor;
 
     /* ---------------- Construction -------------- */
@@ -248,7 +252,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int s = m.size();
         if (s > 0) {
             if (meta == null) { // pre-size
-                double dt = Math.ceil(s / (double)loadFactor);
+                double dt = Math.ceil(s / (double)loadFactor());
                 int t = ((dt < (double)MAXIMUM_CAPACITY) ? (int)dt : MAXIMUM_CAPACITY);
                 if (t > threshold)
                     threshold = tableSizeFor(t);
@@ -280,7 +284,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int cap = capacity(), checked = 0; // number of mappings whose hash is known to be still valid
         boolean changed = false;           // the hash of the next one is not,
         int newHash = 0;                   // it is now this
-        if (mt.length != LISTS && o.capacity() == cap && o.loadFactor == loadFactor) {
+        if (mt.length != LISTS && o.capacity() == cap && o.loadFactor() == loadFactor) {
             search: {
                 for (int base = 0; base < cap; base += 64)
                     for (long bits = occupied(mt, base, cap); bits != 0; bits &= bits - 1) {
@@ -306,6 +310,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                     meta = mt.clone();
                     threshold = thresholdFor(cap);
                     size = checked;
+                    loadFactor = o.loadFactor;
                     ++modCount;
                     return;
                 }
@@ -321,7 +326,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     private int thresholdFor(int cap) {
-        float ft = (float)cap * loadFactor;
+        float ft = (float)cap * loadFactor();
         return ft < (float)MAXIMUM_CAPACITY ? (int)ft : Integer.MAX_VALUE;
     }
 
@@ -352,36 +357,60 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Cell of the mapping for key, or ABSENT, or IN_BIN if {@link #binNode} must be asked. The table must be allocated. */
     final int find(int h, Object key) {
         int[] mt = meta;
-        Object[] t = cells;
-        int n = mt.length;
-        if (n <= SMALL) {
-            int c = smallHead(mt, h);
-            while (c >= 0) {
-                if (mt[SMALL_HEAD + c] == h) {
-                    Object k = t[c << 1];
-                    if (k == key || (key != null && key.equals(k)))
-                        return c;
-                }
-                c = smallLink(mt, c) - 2;
-            }
-            return n == LISTS ? IN_BIN : ABSENT;
-        }
-        int mask = mask(mt), c = h & mask, m = mt[c], link = m & mask;
-        if (link == 0)
-            return ABSENT;
-        if (link == mask)
-            return IN_BIN;
-        for (;;) {
-            if (((m ^ h) & ~mask) == 0) {
-                Object k = t[c << 1];
-                if (k == key || (key != null && key.equals(k)))
+        if (mt.length > SMALL) {
+            // The first cell has code of its own, because a loop with a call of equals in it makes the JIT compiler keep everything on the stack.
+            int mask = mask(mt), c = h & mask, m = mt[c], link = m & mask;
+            if (((m ^ h) & ~mask) == 0 && link != 0 && link != mask) {
+                Object k = cells[c << 1];
+                if (k == key || isEqual(k, key))
                     return c;
             }
-            if (link == 1)
-                return ABSENT;
-            m = mt[c = mask + link - 1];
-            link = m & mask;
+            return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(h, key, link);
         }
+        return findSmall(h, key);
+    }
+
+    /** find in a small table or a table of lists. */
+    private int findSmall(int h, Object key) {
+        int[] mt = meta;
+        for (int c = smallHead(mt, h); c >= 0; c = smallLink(mt, c) - 2)
+            if (mt[SMALL_HEAD + c] == h) {
+                Object k = cells[c << 1];
+                if (k == key || isEqual(k, key))
+                    return c;
+            }
+        return mt.length == LISTS ? IN_BIN : ABSENT;
+    }
+
+    /** Continues find in a large table behind a cell with this link. */
+    private int findFurther(int h, Object key, int link) {
+        int[] mt = meta;
+        int mask = mask(mt);
+        do {
+            int c = mask + link - 1, m = mt[c];
+            if (((m ^ h) & ~mask) == 0) {
+                Object k = cells[c << 1];
+                if (k == key || isEqual(k, key))
+                    return c;
+            }
+            link = m & mask;
+        } while (link != 1);
+        return ABSENT;
+    }
+
+    /**
+     * Whether key equals k, the key of a cell with the same hash. The caller has checked k == key before; that keeps this method below the 35 bytes up to
+     * which the JIT compiler always inlines. If there are only Integers in this map, the same hash means the same Integer. Then k itself is not needed,
+     * which saves what is usually the most expensive access to memory of a lookup in a big map.
+     */
+    private boolean isEqual(Object k, Object key) {
+        return key != null && ((loadFactor > 0 && key instanceof Integer) || key.equals(k));
+    }
+
+    /** Must be called before a mapping with a new key is inserted. */
+    private void noteKey(Object key) {
+        if (!(key instanceof Integer) && loadFactor > 0)
+            loadFactor = -loadFactor;
     }
 
     /** Node of key in the bin at its bucket, or null. Calls equals exactly as often as java.util.HashMap.getNode. */
@@ -450,7 +479,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             for (;;) {
                 if (((m ^ h) & ~mask) == 0) {
                     Object k = t[c << 1];
-                    if (k == key || (key != null && key.equals(k)))
+                    if (k == key || isEqual(k, key))
                         return replaceValue(t, c, value, onlyIfAbsent);
                 }
                 ++n;
@@ -460,6 +489,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 link = m & mask;
             }
         }
+        noteKey(key);
         ++modCount;
         if (++size > threshold || n >= TREEIFY_THRESHOLD)
             addAndGrow(h, c, n, key, value);
@@ -477,7 +507,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         while (c >= 0) {
             if (mt[SMALL_HEAD + c] == h) {
                 Object k = t[c << 1];
-                if (k == key || (key != null && key.equals(k)))
+                if (k == key || isEqual(k, key))
                     return replaceValue(t, c, value, onlyIfAbsent);
             }
             ++n;
@@ -486,6 +516,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         }
         if (mt.length == LISTS)
             return putInBin(h, key, value, onlyIfAbsent);
+        noteKey(key);
         ++modCount;
         if (++size > threshold || n >= TREEIFY_THRESHOLD)
             addAndGrow(h, last, n, key, value);
@@ -753,6 +784,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     private V putInBin(int h, K key, V value, boolean onlyIfAbsent) {
+        noteKey(key);
         Object[] t = cells;
         int b = h & (buckets(t) - 1);
         Node<K,V> p = (Node<K,V>)t[b << 1], e = null;
@@ -1076,6 +1108,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             int[] mt = meta;
             int n = mt.length, used = n > SMALL ? mt[n - 2] : n;
             size = 0;
+            loadFactor = loadFactor();
             Arrays.fill(mt, 0, used, 0);
             Arrays.fill(cells, 0, n > SMALL ? used << 1 : cells.length, null);
             if (n > SMALL) {
@@ -1582,6 +1615,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
     /** Inserts a mapping that compute, computeIfAbsent or merge found to be absent. The table grows on the next such call, not now. */
     private void insertComputed(int h, K key, V value) {
+        noteKey(key);
         int[] mt = meta;
         Object[] t = cells;
         int b;
@@ -1731,11 +1765,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             throw new InternalError(e);
         }
         result.reinitialize();
+        result.loadFactor = loadFactor();
         result.putMapEntries(this, true);
         return result;
     }
 
-    final float loadFactor() { return loadFactor; }
+    final float loadFactor() { return Math.abs(loadFactor); }
 
     void reinitialize() {
         meta = null;
@@ -1749,9 +1784,12 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     @java.io.Serial
-    private void writeObject(java.io.ObjectOutputStream s) throws IOException {
+    private void writeObject(ObjectOutputStream s) throws IOException {
         int buckets = capacity();
-        s.defaultWriteObject();
+        ObjectOutputStream.PutField fields = s.putFields(); // the same stream as defaultWriteObject, but with the real load factor
+        fields.put("threshold", threshold);
+        fields.put("loadFactor", loadFactor());
+        s.writeFields();
         s.writeInt(buckets);
         s.writeInt(size);
         int[] mt = meta;
