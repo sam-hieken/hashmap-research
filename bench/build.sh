@@ -1,0 +1,3 @@
+#!/bin/bash
+# Fast incremental build into target/fast (needs one prior `mvn package` for the dependency jar).
+cd "$(dirname "$0")/.." && mkdir -p target/fast && javac -nowarn -d target/fast -cp target/benchmarks.jar -processor org.openjdk.jmh.generators.BenchmarkProcessor -processorpath "$(ls ~/.m2/repository/org/openjdk/jmh/jmh-generator-annprocess/1.37/*.jar):$(ls ~/.m2/repository/org/openjdk/jmh/jmh-core/1.37/*.jar):$(ls ~/.m2/repository/net/sf/jopt-simple/jopt-simple/*/*.jar | head -1):$(ls ~/.m2/repository/org/apache/commons/commons-math3/*/*.jar | head -1)" $(find src/main/java -name '*.java')

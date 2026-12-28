@@ -1,0 +1,4 @@
+package proto; import java.util.*;
+/** Randomised differential check of the prototypes against java.util.HashMap. */
+public class Check { public static void main(String[] a){ for(String im:new String[]{"LP","SW","DL0","DL0M","DL1M","DC"}) for(int seed=0;seed<30;seed++){ Random r=new Random(seed); HashMap<Object,Object> h=new HashMap<>(); PMap m=ProtoBench.make(im); int range=1<<(2+r.nextInt(14)); boolean str=r.nextBoolean();
+ for(int i=0;i<200000;i++){ int x=r.nextInt(range); Object k=str?"k"+x:(Object)(x*0x2545F491); Object p,q; int op=r.nextInt(10); if(op<4){p=h.put(k,i);q=m.put(k,i);} else if(op<8){p=h.remove(k);q=m.remove(k);} else {p=h.get(k);q=m.get(k);} if(!Objects.equals(p,q)||h.size()!=m.size()) throw new Error(im+" seed "+seed+" i "+i); } } System.out.println("prototypes agree with HashMap"); } }
