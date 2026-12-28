@@ -100,6 +100,7 @@ Done by a Sonnet subagent, spot-checked by the lead. **`jdkpatch/README.md` has 
 ## 6. How to work here
 
 **Setup on a fresh machine:** `bench/setup-tools.sh` (as root; installs JDK 25 and Maven if missing, builds everything). `bench/setup-tools.sh profiler` adds perf and a disassembler for `bench/prof.sh`.
+Install any other tool you need, the owner does not mind what is downloaded here; but add it to `bench/setup-tools.sh` and to this section, so that the next session has it.
 If the network refuses a host, the owner has allowed full network access before (openjdk.org, arxiv.org etc. worked); `gee.cs.oswego.edu` does not resolve.
 
 | Command | What it does | Time |
@@ -110,6 +111,7 @@ If the network refuses a host, the owner has allowed full network access before 
 | `bench/mutate.py [bug ...]` | Plants bugs and checks that the fuzzer notices. After changes to HashMap.java, "ANCHOR" means: adapt the replacement | 1-2 min |
 | `bench/footprint.sh` | Memory per map with JOL | 30 s |
 | `bench/ab.sh <name> <rounds> <jmh args>`, `bench/ab.py [--per-n] files` | Benchmarks that alternate the implementations, and their table. Env: `T` iteration time, `HEAP`, `JVM` extra options | about 5 s per combination |
+| `bench/variant.sh <name> <HashMap.java or commit>` | Compiles another version of the map for the benchmarks, as `-p impl=JDK,NEW,<name>`: old and new versions side by side in the same rounds. Survives `build.sh` | 5 s |
 | `bench/prof.sh <file> <jmh args>`, `bench/hotlines.py <file>` | Hot machine code, summed by source line | 30 s |
 
 Rules:

@@ -1,0 +1,484 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHit",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "true",
+            "impl" : "JDK",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 76.33768038664796,
+            "scoreError" : 31.958077614705388,
+            "scoreConfidence" : [
+                44.37960277194257,
+                108.29575800135335
+            ],
+            "scorePercentiles" : {
+                "0.0" : 72.77516750705006,
+                "50.0" : 74.45804851812056,
+                "90.0" : 83.65945700330066,
+                "95.0" : 83.65945700330066,
+                "99.0" : 83.65945700330066,
+                "99.9" : 83.65945700330066,
+                "99.99" : 83.65945700330066,
+                "99.999" : 83.65945700330066,
+                "99.9999" : 83.65945700330066,
+                "100.0" : 83.65945700330066
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    72.77516750705006,
+                    74.52656466052717,
+                    83.65945700330066,
+                    74.38953237571394
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHit",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "true",
+            "impl" : "NEW",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 90.21418279827395,
+            "scoreError" : 99.17850615563418,
+            "scoreConfidence" : [
+                -8.964323357360229,
+                189.39268895390813
+            ],
+            "scorePercentiles" : {
+                "0.0" : 69.54804028584954,
+                "50.0" : 93.34877302871905,
+                "90.0" : 104.61114484980821,
+                "95.0" : 104.61114484980821,
+                "99.0" : 104.61114484980821,
+                "99.9" : 104.61114484980821,
+                "99.99" : 104.61114484980821,
+                "99.999" : 104.61114484980821,
+                "99.9999" : 104.61114484980821,
+                "100.0" : 104.61114484980821
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    98.48046516355815,
+                    104.61114484980821,
+                    69.54804028584954,
+                    88.21708089387995
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHit",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "false",
+            "impl" : "JDK",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 97.37982730153934,
+            "scoreError" : 174.19774933518985,
+            "scoreConfidence" : [
+                -76.81792203365052,
+                271.5775766367292
+            ],
+            "scorePercentiles" : {
+                "0.0" : 78.46511963263667,
+                "50.0" : 86.8747999143498,
+                "90.0" : 137.30458974482107,
+                "95.0" : 137.30458974482107,
+                "99.0" : 137.30458974482107,
+                "99.9" : 137.30458974482107,
+                "99.99" : 137.30458974482107,
+                "99.999" : 137.30458974482107,
+                "99.9999" : 137.30458974482107,
+                "100.0" : 137.30458974482107
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    88.82712708205506,
+                    78.46511963263667,
+                    84.92247274664453,
+                    137.30458974482107
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHit",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "false",
+            "impl" : "NEW",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 88.26801513238597,
+            "scoreError" : 144.3467851099994,
+            "scoreConfidence" : [
+                -56.07876997761342,
+                232.61480024238534
+            ],
+            "scorePercentiles" : {
+                "0.0" : 68.66118171752714,
+                "50.0" : 82.52049534836318,
+                "90.0" : 119.36988811529038,
+                "95.0" : 119.36988811529038,
+                "99.0" : 119.36988811529038,
+                "99.9" : 119.36988811529038,
+                "99.99" : 119.36988811529038,
+                "99.999" : 119.36988811529038,
+                "99.9999" : 119.36988811529038,
+                "100.0" : 119.36988811529038
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    76.23110505640945,
+                    68.66118171752714,
+                    119.36988811529038,
+                    88.80988564031692
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHitDependent",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "true",
+            "impl" : "JDK",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 317.5092862144189,
+            "scoreError" : 28.266894297815536,
+            "scoreConfidence" : [
+                289.24239191660337,
+                345.7761805122345
+            ],
+            "scorePercentiles" : {
+                "0.0" : 312.04319871659,
+                "50.0" : 317.9007057181063,
+                "90.0" : 322.192534704873,
+                "95.0" : 322.192534704873,
+                "99.0" : 322.192534704873,
+                "99.9" : 322.192534704873,
+                "99.99" : 322.192534704873,
+                "99.999" : 322.192534704873,
+                "99.9999" : 322.192534704873,
+                "100.0" : 322.192534704873
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    312.04319871659,
+                    319.52659392949744,
+                    322.192534704873,
+                    316.2748175067151
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHitDependent",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "true",
+            "impl" : "NEW",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 232.30777579579328,
+            "scoreError" : 161.8853899882097,
+            "scoreConfidence" : [
+                70.42238580758357,
+                394.193165784003
+            ],
+            "scorePercentiles" : {
+                "0.0" : 204.93204416344352,
+                "50.0" : 229.60317000867622,
+                "90.0" : 265.0927190023772,
+                "95.0" : 265.0927190023772,
+                "99.0" : 265.0927190023772,
+                "99.9" : 265.0927190023772,
+                "99.99" : 265.0927190023772,
+                "99.999" : 265.0927190023772,
+                "99.9999" : 265.0927190023772,
+                "100.0" : 265.0927190023772
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    234.28753872050984,
+                    265.0927190023772,
+                    224.9188012968426,
+                    204.93204416344352
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHitDependent",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "false",
+            "impl" : "JDK",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 373.9033824486944,
+            "scoreError" : 82.58381607136336,
+            "scoreConfidence" : [
+                291.31956637733106,
+                456.48719852005775
+            ],
+            "scorePercentiles" : {
+                "0.0" : 362.1441385939721,
+                "50.0" : 371.21197563727867,
+                "90.0" : 391.04543992624815,
+                "95.0" : 391.04543992624815,
+                "99.0" : 391.04543992624815,
+                "99.9" : 391.04543992624815,
+                "99.99" : 391.04543992624815,
+                "99.999" : 391.04543992624815,
+                "99.9999" : 391.04543992624815,
+                "100.0" : 391.04543992624815
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    375.8683193544431,
+                    362.1441385939721,
+                    366.55563192011425,
+                    391.04543992624815
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "bench.MapBench.getHitDependent",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 1,
+        "jvm" : "/usr/lib/jvm/java-25-openjdk-amd64/bin/java",
+        "jvmArgs" : [
+            "-Xms2500m",
+            "-Xmx2500m",
+            "-XX:+AlwaysPreTouch",
+            "-XX:+UseTransparentHugePages"
+        ],
+        "jdkVersion" : "25.0.5.1",
+        "vmName" : "OpenJDK 64-Bit Server VM",
+        "vmVersion" : "25.0.5.1+2-1-24.04.1-Ubuntu",
+        "warmupIterations" : 3,
+        "warmupTime" : "300 ms",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 4,
+        "measurementTime" : "300 ms",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "aged" : "false",
+            "impl" : "NEW",
+            "keys" : "INT",
+            "n" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 242.89065237477135,
+            "scoreError" : 55.82452796904726,
+            "scoreConfidence" : [
+                187.06612440572408,
+                298.7151803438186
+            ],
+            "scorePercentiles" : {
+                "0.0" : 234.1285369753684,
+                "50.0" : 242.11075253215324,
+                "90.0" : 253.2125674594105,
+                "95.0" : 253.2125674594105,
+                "99.0" : 253.2125674594105,
+                "99.9" : 253.2125674594105,
+                "99.99" : 253.2125674594105,
+                "99.999" : 253.2125674594105,
+                "99.9999" : 253.2125674594105,
+                "100.0" : 253.2125674594105
+            },
+            "scoreUnit" : "ns/op",
+            "rawData" : [
+                [
+                    246.54691548110284,
+                    237.67458958320364,
+                    253.2125674594105,
+                    234.1285369753684
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+

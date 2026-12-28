@@ -6,42 +6,93 @@ import java.util.Map;
 import java.util.SplittableRandom;
 
 /** What all benchmarks share: the two implementations, keys, and a fair type profile. */
-final class Maps {
+public final class Maps {
     private Maps() {}
 
+    /** Any other implementation: bench/variant.sh generates one from a modified HashMap.java. */
+    public interface Factory {
+        <K, V> Map<K, V> create();
+        <K, V> Map<K, V> create(int capacity);
+        <K, V> Map<K, V> copy(Map<K, V> m);
+    }
+
+    private static Factory variant;
+
+    private static Factory variant(String impl) {
+        if (variant == null) {
+            try {
+                variant = (Factory)Class.forName("variants." + impl + ".Variant").getDeclaredConstructor().newInstance();
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalArgumentException(impl, e);
+            }
+        }
+        return variant;
+    }
+
     static <K, V> Map<K, V> create(String impl) {
-        return impl.equals("JDK") ? new java.util.HashMap<>() : new research.HashMap<>();
+        return impl.equals("JDK") ? new java.util.HashMap<>() : impl.equals("NEW") ? new research.HashMap<>() : variant(impl).create();
     }
 
     static <K, V> Map<K, V> create(String impl, int capacity) {
-        return impl.equals("JDK") ? new java.util.HashMap<>(capacity) : new research.HashMap<>(capacity);
+        return impl.equals("JDK") ? new java.util.HashMap<>(capacity) : impl.equals("NEW") ? new research.HashMap<>(capacity) : variant(impl).create(capacity);
     }
 
     static <K, V> Map<K, V> copy(String impl, Map<K, V> m) {
-        return impl.equals("JDK") ? new java.util.HashMap<>(m) : new research.HashMap<>(m);
+        return impl.equals("JDK") ? new java.util.HashMap<>(m) : impl.equals("NEW") ? new research.HashMap<>(m) : variant(impl).copy(m);
     }
 
+    /**
+     * Allocates garbage until the collector has run a few times. Maps that live for a while have been moved by the collector, which changes what lies next to
+     * what in memory: a node and its key, for instance. Without this, chance decides whether that has happened before the measurement.
+     */
+    static void age() {
+        long end = collections() + 2;
+        for (Object[] a = new Object[64]; collections() < end; )
+            for (int i = 0; i < 4096; i++)
+                a[i & 63] = new byte[16 << 10];
+    }
+
+    private static long collections() {
+        long n = 0;
+        for (var b : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans())
+            n += Math.max(0, b.getCollectionCount());
+        return n;
+    }
+
+    /** A new object every time. */
+    @SuppressWarnings("removal")
     static Object key(String kind, int i) {
         return switch (kind) {
-            case "INT" -> Integer.valueOf(i * 0x2545F491 + 77); // scattered, all different
-            case "SEQ" -> Integer.valueOf(i);
+            case "INT" -> new Integer(i * 0x2545F491 + 77); // scattered, all different
+            case "SEQ" -> new Integer(i);
             case "STRING" -> "user:" + i;
             default -> throw new IllegalArgumentException(kind);
         };
     }
 
+    @SuppressWarnings("removal")
+    static Object value(int i) {
+        return new Integer(i);
+    }
+
+    /** 0 to n - 1 in random order. */
+    static int[] shuffled(int n, SplittableRandom r) {
+        int[] a = new int[n];
+        for (int i = 0; i < n; i++) {
+            int j = r.nextInt(i + 1);
+            a[i] = a[j];
+            a[j] = i;
+        }
+        return a;
+    }
+
     /** n different keys in random order. */
     static Object[] keys(String kind, int first, int n, SplittableRandom r) {
+        int[] ids = shuffled(n, r);
         Object[] a = new Object[n];
         for (int i = 0; i < n; i++) {
-            a[i] = key(kind, first + i);
+            a[i] = key(kind, first + ids[i]);
             a[i].hashCode(); // Strings cache it
-        }
-        for (int i = n - 1; i > 0; i--) {
-            int j = r.nextInt(i + 1);
-            Object x = a[i];
-            a[i] = a[j];
-            a[j] = x;
         }
         return a;
     }
