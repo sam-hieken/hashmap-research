@@ -65,7 +65,7 @@ public class Fuzz {
             for (int s = 0; s < steps; s++) {
                 Object k = key(r, range, bits);
                 Object v = r.nextInt(12) == 0 ? null : r.nextInt(100);
-                int n = r.nextInt(26 + 2 * removeBias), z = r.nextInt();
+                int n = r.nextInt(27 + 2 * removeBias), z = r.nextInt();
                 Op op = switch (n) {
                     case 0, 1, 2, 3 -> m -> m.put(k, v);
                     case 4 -> m -> m.putIfAbsent(k, v);
@@ -116,6 +116,12 @@ public class Fuzz {
                     case 25 -> m -> { // how many mappings are visited before a structural change is reported
                         int[] c = {0}; try { if ((z & 1) == 0) m.forEach((p, q) -> { if (++c[0] == 3) m.put("x" + z, 1); }); else m.values().forEach(q -> { if (++c[0] == 3) m.put("x" + z, 1); }); }
                         catch (ConcurrentModificationException e) { return c[0]; } return -c[0]; };
+                    case 26 -> m -> { // copies, which then grow on their own
+                        Map<Object, Object> c = (Map<Object, Object>)(m instanceof java.util.HashMap<Object, Object> h ? h.clone() : ((HashMap<Object, Object>)m).clone());
+                        Map<Object, Object> d = m instanceof java.util.HashMap ? new java.util.HashMap<>(m) : new HashMap<>(m);
+                        for (int i = z & 15; i > 0; i--) { c.put("c" + i, i); d.remove(k); d.put("d" + i, i); }
+                        return c.toString() + d + m.size();
+                    };
                     default -> m -> m.remove(k);
                 };
                 Object p = attempt(op, x), q = attempt(op, y);
