@@ -13,7 +13,10 @@ public class ProtoBench {
   record Rec(int a,String b){}
   /** Gives every implementation the megamorphic hashCode/equals profile HashMap has in real applications. Without this, fresh
    *  prototype code gets monomorphic inlining that java.util.HashMap (already used by the JDK itself) does not. */
-  static void pollute(String impl){ for(int r=0;r<4;r++){ PMap m=make(impl); for(int i=0;i<20000;i++){ Object[] ks={"p"+i,(long)i,i,(double)i,new Rec(i,"x")}; for(Object k:ks) m.put(k,k); }
+  static void pollute(String impl){ // small maps of all sizes as well: implementations may have separate code for them
+    for(int i=0;i<60000;i++){ PMap m=make(impl); int n=1+i%14; Object[] ks=new Object[n]; for(int j=0;j<n;j++){ int x=i*7+j*j; ks[j]=switch((i+j)%5){ case 0->"p"+x; case 1->(long)x; case 2->x; case 3->(double)x; default->new Rec(x,"x"); }; m.put(ks[j],x); }
+      for(int j=0;j<n;j++) if(m.get(ks[j])==ks||m.get(i+j)==ks||m.get("q"+j)==ks) throw new Error(); if(m.iterate()==-1) throw new Error(); for(int j=0;j<n;j+=2) m.remove(ks[j]); }
+    for(int r=0;r<4;r++){ PMap m=make(impl); for(int i=0;i<20000;i++){ Object[] ks={"p"+i,(long)i,i,(double)i,new Rec(i,"x")}; for(Object k:ks) m.put(k,k); }
       for(int i=0;i<20000;i++){ Object[] ks={"p"+i,(long)i,i+(i&1)*50000,(double)i,new Rec(i,"x"),"q"+i}; for(Object k:ks) if(m.get(k)==ks) throw new Error(); }
       for(int i=0;i<20000;i++){ Object[] ks={"p"+i,(long)i,i,(double)i,new Rec(i,"x")}; for(Object k:ks) m.remove(k); } } }
   @Setup public void setup(){ pollute(impl); SplittableRandom r=new SplittableRandom(42); in=new Object[n]; for(int i=0;i<n;i++) in[i]=key(keys,i);
