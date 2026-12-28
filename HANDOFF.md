@@ -38,4 +38,4 @@ Next steps:
   `-jvmArgsAppend` on the command line **replaces** the annotation's args: pass `-XX:+AlwaysPreTouch` and heap sizes explicitly.
 - Never benchmark in parallel, and do nothing CPU-heavy meanwhile. Everything else (builds, tests) may run in parallel.
 - `upstream/` holds unmodified OpenJDK files (GPLv2 + Classpath Exception, see `upstream/LICENSE`). Code derived from them must keep that header.
-- Push access was refused on 2026-12-28 (Claude GitHub App has no access to this repo). Work is committed locally on `main`; push as soon as access exists, because the container is temporary.
+- Push access works (granted 2026-12-28): `git push origin main`. Commit and push at every milestone, because the container is temporary. A `push negotiation failed` warning is harmless; confirm with `git ls-remote origin`.
