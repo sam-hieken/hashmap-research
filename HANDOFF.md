@@ -20,7 +20,8 @@ About the owner and how to work with them:
 
 ## 2. Where things stand
 
-**The candidate is finished as code and well tested, but its current version has never been timed.** That is the next thing to do.
+**The candidate is complete and very well tested, but it is not yet shown to be faster where it matters most: a first quick timing of the current version puts hits in large maps at parity (0.93x-1.04x).**
+Misses, iteration and memory are clearly better. Finding out why hits lost their lead, and getting it back, is the next thing to do (section 5, step 1).
 
 | | State |
 |---|---|
@@ -31,11 +32,20 @@ About the owner and how to work with them:
 | Contract test (`ContractTest`) | 1,109,399 scenarios, 0 mismatches; a handful of accepted differences are defined narrowly in the test and listed in design 03 |
 | Memory (`results/footprint.md`) | 0.52x-1.01x of HashMap for maps grown from empty (0.63x-1.23x with compact object headers). Up to ~3.7x for a big explicit capacity left almost empty |
 | Whole JVM on the new map (`jdkpatch/`) | OpenJDK's `java/util` tests and Guava's collection tests: same results as the stock JVM. `javac` output byte-identical. Section 4 |
-| Speed | Only interim numbers, for older versions: `results/interim-second-session.md` |
+| Speed | Quick look only: `results/interim-second-session.md`, section 0 is the current version |
 | README conclusions | Not written yet |
 
-What the interim numbers suggest (to be confirmed or refuted by the final benchmarks): lookups 0.5x-1.0x, better with size, except misses in tiny maps (1.1x-1.2x); iteration 0.6x-0.8x;
-copies 0.6x-0.9x; builds around 1x (0.7x-1.3x depending on size, collector, keys); remove + put in tiny maps 1.2x-1.4x; under G1 a slow window for short-lived maps around 100,000 entries.
+Quick look at the current version, time relative to HashMap (INT keys, G1, two rounds):
+
+| | 4 | 12 | 100 | 1500 | 100,000 | 1,000,000 |
+|---|---:|---:|---:|---:|---:|---:|
+| get, hit | 1.18x | 0.89x | 0.83x | 0.95x | 0.98x | 1.04x |
+| get, miss | 0.72x | 0.82x | 0.84x | 0.79x | 0.93x | 0.92x |
+| build from empty | 0.99x | 1.31x | 1.12x | 1.13x | **1.71x** | 1.08x |
+| iterate entries | 0.60x | 0.92x | 0.80x | 0.82x | 0.57x | 0.78x |
+| remove + put | 0.94x | 1.36x | 0.93x | 0.77x | 0.87x | 1.06x |
+
+The owner has been told roughly this; earlier messages to them quoted better numbers for hits (0.78x-1.04x), measured on older versions.
 
 ## 3. How we got here (so that nobody repeats it)
 
@@ -64,10 +74,18 @@ Done by a Sonnet subagent, spot-checked by the lead. **`jdkpatch/README.md` has 
 
 ## 5. Next steps, in this order
 
-1. **Time the current version** (nobody else on the machine). First a quick look, about 25 minutes in total (14 benchmarks x 2 implementations x 3 sizes x 2 rounds, twice; leave some out to be faster), to see whether 32-bit metadata hurt or helped:
-   `T=250ms HEAP=2g bench/ab.sh q-small 2 'MapBench|BulkBench' -p keys=INT -p n=4,12,24` and `T=300ms bench/ab.sh q-large 2 'MapBench|BulkBench' -p keys=INT -p n=1500,100000,1000000`,
-   then `python3 bench/ab.py --per-n results/q-*.json`. If something is clearly worse than in the interim results, profile it (`bench/prof.sh`, `bench/hotlines.py`) and fix it before the long runs.
-   Known candidates for tuning: builds of 5-30 entries, `remove` + `put` in tiny maps, misses in tiny maps, first allocation of a large explicit capacity.
+1. **Get the lead in lookups of large maps back**, or find out that it was never real. Evidence so far (`results/interim-second-session.md`, section 0): hits at 1.5M entries with 4 million different queries: prototype
+   `proto.Overflow` ("OQ") 0.89x [0.74-1.03], current map 1.03x [0.96-1.10]; misses 0.52x against 0.74x. The full map before the 32-bit metadata and the contract fixes had 0.82x-0.86x in the old benchmark.
+   Suggested order:
+   1. A benchmark that deserves the name "at scale": in `bench.MapBench`, let the number of different queries grow with n (now 65,536, which stays in the cache). The old `ProtoBench` can do it with `JVM="-Dq=4194304"`.
+      Beware that the query objects themselves then cost cache misses, equally for all implementations: lay them out in query order.
+   2. Bisect: `git worktree add ../old <commit>` and the same `ProtoBench.getHit -p impl=JDK,OQ,NEW -p keys=INT_RAND -p n=1500000` on `3166d35` (64-bit metadata) and `d6da7c7` (32-bit). At least 3 rounds; the ranges are wide.
+   3. Differences between the prototype's `get` and the full map's `get`/`find` that are worth testing one by one: `find` returns a cell and `get` then loads `cells` again; two checks of the link (empty, bin) come before the
+      first comparison; `mask` is needed several times; `key != null` checks; small and large tables share one method. Look at the machine code with `bench/prof.sh`.
+   4. Is the memory access pattern what we think? Expected: metadata and key/value load in parallel, then the key object (2 steps, HashMap 3). Try `-XX:+UseTransparentHugePages` to see how much is address translation (TLB).
+      If hits cannot be made faster, the honest summary is "less memory, faster misses and iteration, same speed for hits, slightly slower builds".
+   5. Builds around 100,000 entries under G1 (1.71x): `cells` becomes a "humongous" object. Ideas: compare region sizes; a smaller first overflow area for tables near half a region; or accept and document it.
+   Afterwards: builds and remove + put at 5-30 entries (1.3x), hits at 1-4 entries (1.18x).
 2. **Final benchmarks** (good job for a Sonnet subagent, one JVM at a time, several hours of machine time are fine if split into runs of a few minutes): `bench.MapBench`, `bench.BulkBench`, `bench.WorkloadBench`;
    keys INT and STRING (SEQ for a subset); n from 1 to 10,000,000 (`HEAP=9g`, STRING at 10M may need fewer repetitions); at least 5 alternating rounds; G1 for everything, Parallel, Serial and ZGC for a subset
    (`JVM="-XX:+UseParallelGC"`), `-XX:+UseCompactObjectHeaders` for a subset, `-prof gc` for allocation rates. Commit raw JSON to `results/final/` and a readable `results/final.md`.
@@ -108,7 +126,7 @@ Rules:
 
 - `upstream/`: unmodified OpenJDK sources and tests (tag `jdk-25+36`). Baseline: `upstream/src/java.base/share/classes/java/util/HashMap.java`; at run time OpenJDK 25.0.5.1 (Ubuntu).
 - `src/main/java/research/`: the candidate and its fuzzer. `src/test/java/research/`: contract test.
-- `src/main/java/bench/`: the final benchmark suite, written but **not run yet** (it compiles). Implementations are `JDK` and `NEW`.
+- `src/main/java/bench/`: the final benchmark suite. Only a part of `MapBench` and `BulkBench` was run, briefly; `WorkloadBench` only as a smoke test. Implementations are `JDK` and `NEW`.
 - `src/main/java/proto/`: prototypes and exploratory benchmarks. Kept as evidence; not maintained. Names: HC = `Home`, OC/OQ = `Overflow`, OW = `OverflowWalk`, D16 = `Dense16`, NEW = the full map.
 - `jdkpatch/`: the new map inside `java.base`.
-- `results/`: `interim-second-session.md` and `footprint.md` are current; `hc-prototype.md`, `screening.md` and the JSON files are older and partly flawed, as their headers say.
+- `results/`: `interim-second-session.md` (with the raw `q-*.json`) and `footprint.md` are current; `hc-prototype.md`, `screening.md` and the JSON files are older and partly flawed, as their headers say.

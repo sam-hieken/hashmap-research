@@ -6,7 +6,7 @@ D={};impls=[]; files=[a for a in sys.argv[1:] if not a.startswith('--')]
 for fi,f in enumerate(files):
     for r in json.load(open(f)):
         p=dict(r.get('params') or {}); im=p.pop('impl','?'); n=int(p.get('n',1)); b=r['benchmark'].split('.')[-1]
-        d=n if '--per-n' in sys.argv and b not in ('getHit','getMiss','churn') else 1
+        d=n if '--per-n' in sys.argv and b not in ('getHit','getMiss','churn') and '.MapBench.' not in r['benchmark'] else 1
         k=(b,)+tuple(v for a,v in sorted(p.items()) if a!='n')+(n,)
         D.setdefault(k,{}).setdefault(im,{})[fi]=[x/d for fk in r['primaryMetric']['rawData'] for x in fk]
         if im not in impls: impls.append(im)

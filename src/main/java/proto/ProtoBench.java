@@ -3,7 +3,7 @@ import org.openjdk.jmh.annotations.*; import org.openjdk.jmh.infra.Blackhole; im
 @State(Scope.Thread) @BenchmarkMode(Mode.AverageTime) @OutputTimeUnit(TimeUnit.NANOSECONDS)
 @Warmup(iterations=4,time=1) @Measurement(iterations=4,time=1) @Fork(value=1,jvmArgsAppend={"-Xms10g","-Xmx10g","-XX:+AlwaysPreTouch"})
 public class ProtoBench {
-  static final int Q=1<<16, MQ=Q-1;
+  static final int Q=Integer.getInteger("q",1<<16), MQ=Q-1; // -Dq=4194304: look up most of a large map, not only 64k keys that fit into the cache
   @Param({"JDK","LP","SW","DL0","DL0M","DL1M","DC","DC2","HC"}) String impl;
   @Param({"12","1000","100000","1000000","10000000"}) int n;
   @Param({"INT_DENSE","INT_RAND","STRING"}) String keys;

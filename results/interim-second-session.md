@@ -1,9 +1,75 @@
 # Interim measurements, second session (2026-12-28)
 
-**Not final, and mostly not for the current code.** Short runs (1-3 alternating rounds, 200-400 ms per iteration) used to make design decisions. The raw JSON files were not kept.
-The current version (commit `d6da7c7` and later: 32 bits of metadata per cell instead of 64, contract fixes) **has not been timed at all**. It should touch less memory; whether it is faster is open.
+Short runs used to make design decisions, not final results. Ratio to `java.util.HashMap`'s time, lower is better. [lowest-highest round].
 
-Ratio to `java.util.HashMap`'s time, lower is better. [lowest-highest round] where there was more than one round. Benchmarks: `src/main/java/proto/Proto*.java`, `INT_RAND` keys unless noted.
+## 0. The current version (commit `81fed75`), first quick look
+
+G1, 2-3 alternating rounds, nothing else running. Raw data: `q-small`, `q-large`, `q-proto`, `q-wide` (`.r*.json`). `build` and `iterateEntries` in ns per entry.
+
+### `bench.MapBench`, `bench.BulkBench` (INT keys)
+
+| case | JDK | NEW |
+|---|---:|---:|
+| build INT 4 | 15.56 | 15.38 **0.99x** [0.93-1.05] |
+| build INT 12 | 16.06 | 19.09 **1.31x** [1.17-1.45] |
+| build INT 100 | 41.63 | 46.72 **1.12x** [1.12-1.13] |
+| getHit INT 4 | 33.64 | 37.30 **1.18x** [1.11-1.25] |
+| getHit INT 12 | 49.72 | 45.16 **0.89x** [0.89-0.90] |
+| getHit INT 100 | 44.64 | 37.38 **0.83x** [0.82-0.84] |
+| getMiss INT 4 | 27.55 | 21.42 **0.72x** [0.61-0.83] |
+| getMiss INT 12 | 26.89 | 21.62 **0.82x** [0.80-0.84] |
+| getMiss INT 100 | 17.93 | 15.10 **0.84x** [0.83-0.85] |
+| iterateEntries INT 4 | 19.04 | 11.55 **0.60x** [0.57-0.64] |
+| iterateEntries INT 12 | 12.15 | 11.06 **0.92x** [0.91-0.93] |
+| iterateEntries INT 100 | 13.40 | 10.67 **0.80x** [0.80-0.80] |
+| removeAndPut INT 4 | 94.80 | 88.06 **0.94x** [0.93-0.95] |
+| removeAndPut INT 12 | 87.09 | 117.72 **1.36x** [1.31-1.42] |
+| removeAndPut INT 100 | 84.85 | 79.79 **0.93x** [0.88-0.97] |
+
+| case | JDK | NEW |
+|---|---:|---:|
+| build INT 1500 | 31.44 | 33.96 **1.13x** [1.04-1.21] |
+| build INT 100000 | 87.71 | 161.31 **1.71x** [1.66-1.75] |
+| build INT 1000000 | 155.44 | 171.13 **1.08x** [1.06-1.10] |
+| getHit INT 1500 | 40.72 | 37.61 **0.95x** [0.92-0.97] |
+| getHit INT 100000 | 48.23 | 45.92 **0.98x** [0.95-1.00] |
+| getHit INT 1000000 | 58.95 | 59.19 **1.04x** [1.03-1.05] |
+| getMiss INT 1500 | 24.59 | 18.36 **0.79x** [0.74-0.84] |
+| getMiss INT 100000 | 19.37 | 18.05 **0.93x** [0.87-0.98] |
+| getMiss INT 1000000 | 30.24 | 27.94 **0.92x** [0.92-0.92] |
+| iterateEntries INT 1500 | 11.48 | 9.47 **0.82x** [0.79-0.85] |
+| iterateEntries INT 100000 | 16.19 | 9.45 **0.57x** [0.49-0.65] |
+| iterateEntries INT 1000000 | 23.18 | 18.01 **0.78x** [0.74-0.82] |
+| removeAndPut INT 1500 | 91.27 | 75.86 **0.77x** [0.71-0.84] |
+| removeAndPut INT 100000 | 95.18 | 81.94 **0.87x** [0.86-0.88] |
+| removeAndPut INT 1000000 | 101.50 | 104.06 **1.06x** [0.98-1.14] |
+
+`MapBench` looks up only 65,536 different keys, whatever the size of the map. Even in a map of a million entries these stay in the CPU's cache, so **this is not yet a test "at scale"**.
+
+### Old benchmark `ProtoBench.getHit` on the current version, with the prototype OQ (overflow cells, 64-bit metadata, no contract code) for comparison
+
+| case | JDK | OQ | NEW |
+|---|---:|---:|---:|
+| getHit INT_RAND 1000000 | 64.04 | 54.48 **0.84x** [0.83-0.95] | 62.61 **0.93x** [0.84-1.13] |
+| getHit INT_RAND 1500000 | 76.33 | 60.09 **0.79x** [0.72-1.02] | 73.32 **0.94x** [0.86-1.00] |
+
+### The same with 4 million different queries (`JVM="-Dq=4194304"`), so that most lookups miss the cache
+
+| case | JDK | OQ | NEW |
+|---|---:|---:|---:|
+| getHit INT_RAND 1500000 | 92.56 | 84.30 **0.89x** [0.74-1.03] | 96.62 **1.03x** [0.96-1.10] |
+| getMiss INT_RAND 1500000 | 55.89 | 32.13 **0.52x** [0.42-0.61] | 42.00 **0.74x** [0.63-0.84] |
+
+### Reading
+
+- **Hits in large maps are at parity (0.93x-1.04x), not faster.** Earlier versions of the full map had measured 0.82x-0.87x, the prototype still does. This is the most important open question: see `HANDOFF.md`, section 5.
+- Misses 0.72x-0.93x, iteration 0.57x-0.92x: faster at every size.
+- Builds 1.0x-1.3x, and 1.7x at 100,000 entries under G1 (section 3 below).
+- `removeAndPut` 0.8x-1.06x, except 1.36x at 12 entries.
+
+---
+
+**Everything below is for older versions** (64 bits of metadata per cell, before the contract fixes). 1-3 rounds of 200-400 ms per iteration; the raw JSON files were not kept. Benchmarks: `src/main/java/proto/Proto*.java`, `INT_RAND` keys unless noted.
 
 ## 1. Why the first design (HC) was dropped: builds, with different keys every time
 
