@@ -50,12 +50,74 @@ public class Fuzz {
         return "at " + i + ": " + p.substring(i, Math.min(p.length(), i + 160)) + "  <>  " + q.substring(i, Math.min(q.length(), i + 160));
     }
 
+    /** Structure of the table: every cell is in one chain, in the free list, or unused and empty. Nothing keeps references to removed mappings. */
+    static void validate(HashMap<?, ?> m) {
+        int[] mt = m.meta;
+        Object[] t = m.cells;
+        if (mt == null) return;
+        int cap = m.capacity(), found = 0;
+        BitSet used = new BitSet();
+        for (int b = 0; b < cap; b++) {
+            int c = HashMap.firstCell(mt, b);
+            boolean set = (HashMap.occupied(mt, b & ~63, cap) >>> b & 1) != 0;
+            if (c == HashMap.IN_BIN) {
+                for (HashMap.Node<?, ?> e = HashMap.firstNode(t, b); e != null; e = e.next) { found++; check((e.hash & (cap - 1)) == b, "node in wrong bin"); }
+                if (mt.length != HashMap.LISTS) { used.set(b); check(t[2 * b] != null, "empty bin"); }
+            }
+            check(set == (c != HashMap.ABSENT), "occupied");
+            for (; c >= 0; c = HashMap.nextCell(mt, c)) {
+                check(!used.get(c), "cell in two chains");
+                used.set(c); found++;
+                int h = HashMap.hashAt(mt, c, b);
+                check((h & (cap - 1)) == b && HashMap.hash(t[2 * c]) == h, "hash");
+            }
+        }
+        check(found == m.size, "size");
+        if (mt.length == HashMap.LISTS) return;
+        if (mt.length > HashMap.SMALL) {
+            int p = HashMap.mask(mt) + 1, top = mt[mt.length - 2];
+            check(t.length == 2 * (mt.length - 2), "lengths");
+            BitSet free = new BitSet();
+            for (int c = mt[mt.length - 1]; c != 0; c = mt[c]) { check(c >= p && !free.get(c) && !used.get(c), "free list"); free.set(c); }
+            for (int c = p; c < mt.length - 2; c++) check((used.get(c) || free.get(c)) == (c < top), "lost overflow cell");
+        }
+        for (int c = 0; c < t.length / 2; c++) if (!used.get(c)) check(t[2 * c] == null && t[2 * c + 1] == null, "leaked reference");
+    }
+
+    static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
+
+    static class Changing { int h; final String s; Changing(int h, String s) { this.h = h; this.s = s; } public int hashCode() { return h; } public String toString() { return s; } }
+
+    /** Situations that random operations rarely reach. */
+    static void scenarios(Random r) {
+        // a tree that iterators have shrunk to a few nodes (Iterator.remove does not turn it back into a list), then a resize, then new nodes
+        Map<Object, Object> x = new java.util.HashMap<>(64), y = new HashMap<>(64);
+        int left = 1 + r.nextInt(3), n = 10 + r.nextInt(10), seed = r.nextInt();
+        for (Map<Object, Object> m : List.of(x, y)) {
+            Random q = new Random(seed);
+            for (int i = 0; i < n; i++) m.put(new K(i, 5 + 64 * q.nextInt(4)), i);
+            int k = n;
+            for (Iterator<Object> it = m.keySet().iterator(); it.hasNext() && k > left; k--) { it.next(); it.remove(); }
+            for (int i = 100; i < 160; i++) m.put(new K(i, 6 + i % 50), i); // other buckets
+            for (int i = 200; i < 206; i++) m.put(new K(i, 5 + 64 * q.nextInt(4)), i);
+        }
+        check(x.toString().equals(y.toString()), "shrunk tree: " + x + " " + y);
+        // keys whose hash code changes while they are in the map: copies are repaired
+        List<Changing> ks = new ArrayList<>();
+        x = new java.util.HashMap<>(); y = new HashMap<>();
+        for (int i = r.nextInt(40); i >= 0; i--) { Changing k = new Changing(r.nextInt(50), "k" + i); ks.add(k); x.put(k, i); y.put(k, i); }
+        for (Changing k : ks) if (r.nextInt(4) == 0) k.h = r.nextInt(50);
+        check(x.toString().equals(y.toString()) && new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()), "changed keys");
+        for (Changing k : ks) check(Objects.equals(x.get(k), y.get(k)) && Objects.equals(new java.util.HashMap<>(x).get(k), new HashMap<>(y).get(k)), "changed keys, get");
+    }
+
     public static void main(String[] a) {
         int seeds = a.length > 0 ? Integer.parseInt(a[0]) : 2000, steps = a.length > 1 ? Integer.parseInt(a[1]) : 3000;
         int first = a.length > 2 ? Integer.parseInt(a[2]) : 0;
         long bins = 0, trees = 0;
         for (int seed = first; seed < first + seeds; seed++) {
             Random r = new Random(seed);
+            scenarios(new Random(~seed));
             float[] lfs = {.75f, .75f, .75f, .75f, 1f, .5f, .25f, 2f, 5f, .9f};
             float lf = lfs[r.nextInt(lfs.length)];
             int cap = 1 << r.nextInt(8), kind = r.nextInt(3);
@@ -127,6 +189,7 @@ public class Fuzz {
                 Object p = attempt(op, x), q = attempt(op, y);
                 if (!Objects.equals(p, q) && !(n == 25 && hasTree(x) != Boolean.FALSE)) throw new Error("seed " + seed + " step " + s + " op " + n + " (lf " + lf + ", kind " + kind + ", cap " + cap + ", bits " + bits + ", size " + x.size() + ", modulo " + (z & 63) + ", tree " + hasTree(x) + "): " + difference("" + p, "" + q));
                 if (x.size() != y.size()) throw new Error("size, seed " + seed + " step " + s + " op " + n);
+                if ((s & 31) == 0) try { validate(y); } catch (AssertionError e) { throw new Error("structure, seed " + seed + " step " + s + " op " + n + " (lf " + lf + ", kind " + kind + ", cap " + cap + ", bits " + bits + ")", e); }
                 if ((s & 7) == 0) {
                     if (!Arrays.equals(x.keySet().toArray(), y.keySet().toArray()) || !new ArrayList<>(x.values()).equals(new ArrayList<>(y.values())))
                         throw new Error("order, seed " + seed + " step " + s + " op " + n + ": " + difference("" + x, "" + y));
@@ -135,7 +198,7 @@ public class Fuzz {
             Map<Object, Object> cx = (Map<Object, Object>)((java.util.HashMap<Object, Object>)x).clone(), cy = (Map<Object, Object>)y.clone();
             if (!cx.toString().equals(cy.toString()) || !x.equals(y) || !y.equals(x) || !new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()))
                 throw new Error("copies, seed " + seed);
-            if (y.meta != null && y.meta.length > HashMap.SMALL) for (int c = 0; c < y.meta.length; c++) if (y.meta[c] < 0) { if (y.cells[2 * c] instanceof HashMap.TreeNode) trees++; else bins++; }
+            if (y.meta != null && y.meta.length > HashMap.SMALL) for (int c = 0; c <= HashMap.mask(y.meta); c++) if (HashMap.firstCell(y.meta, c) == HashMap.IN_BIN) { if (y.cells[2 * c] instanceof HashMap.TreeNode) trees++; else bins++; }
         }
         System.out.println(seeds + " seeds x " + steps + " steps agree; final maps held " + bins + " list bins and " + trees + " trees");
     }

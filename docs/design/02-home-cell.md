@@ -1,5 +1,7 @@
 # HC: the home-cell HashMap
 
+> **Superseded by `03-overflow-cells.md`.** Kept because it records why the first idea was not good enough.
+
 Supersedes the choice of DC in `01-direction.md` (its contract checklist still applies). Code: prototype `src/main/java/proto/Home.java`,
 full map `src/main/java/research/HashMap.java` (read its class comment first; it describes the layout).
 
