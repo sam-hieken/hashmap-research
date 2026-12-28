@@ -20,6 +20,8 @@ bucket index is 16 x 4 bits. Chains of more than 8 become HashMap's own red-blac
 | Resize | One pass that collects "occupied" bits for 64 cells without branches, then moves the first mappings, then the others | Which cells are occupied is a coin toss that costs a branch misprediction each | Bit masks: Swiss tables (Abseil, Go 1.24, hashbrown). For resizing and iteration of chained tables: not found |
 | Iteration | Same bit masks | Same reason; 0.6-0.9x HashMap's time on small maps | |
 | Copying a map | Clone the two arrays if every key still has the stored hash | `hashCode` is still called once for every key, so maps with modified keys are repaired as before | |
+| Maps with only `Integer` keys | A lookup with an `Integer` is decided by the hash; the key object is not loaded | HashMap's hash of an `Integer` is one-to-one, and the key object is the most expensive access of a hit: 0.44x instead of 1.18x at 1M entries. Costs a type check per insertion (builds of small maps 1.05x) | The flag: CPython (dicts with only strings), PyPy (strategies). Not found: a per-map flag that makes the key's load unnecessary (research 05) |
+| Where that flag is | The sign of `loadFactor` | A field of its own costs 8 bytes per map without compact object headers. A boolean would be cleaner once these are the default | |
 | Removal in small maps | Leave a hole, reuse it later | Filling the hole with the last mapping made remove + put 10-20% slower | |
 | Load factor above ~1.8, more than 2^29 buckets | Buckets without a cell become lists of nodes | Lea 2009: existing programs must keep working | |
 
@@ -29,13 +31,21 @@ bucket index is 16 x 4 bits. Chains of more than 8 become HashMap's own red-blac
   with different keys each time it was 1.1-1.3x.
 - **Pollute every code path.** A prototype whose small-map path had only seen `Integer` keys looked 1.5x faster than the same code in the full map.
 - **The JIT's 325-byte limit** for inlining hot methods matters: `putVal` must stay below it.
+- **Create keys where programs create them: just before the insertion.** Then HashMap's node lies next to its key (same page in 99% of the cases), also after the collector has moved both.
+  Benchmarks that create all keys first take that advantage away from HashMap; ours did, and had promised too much for hits (`results/lookups.md`).
+- **Look up as many different keys as the map has**, otherwise a "large" map is a small one in the cache. And measure lookups that depend on each other as well as independent ones.
+- **35 bytes** is the other JIT limit: helper methods up to that size are always inlined. One with 39 bytes cost 11% of a lookup.
+- **`equals` in a loop** makes the compiler keep all variables on the stack. Straight code for the first cell, the loop in another method.
+- **Builds need total time**, not medians of short iterations: collections come every few seconds (`results/builds.md`).
 - **Let maps live.** A benchmark that throws every map away never shows what HashMap's nodes cost the garbage collector.
 
 ## Costs that remain
 
 - Two reference stores per insertion into arrays, each with a garbage collector barrier; HashMap stores one, the rest goes into a new node, which needs none.
 - G1 treats arrays larger than half a region specially ("humongous"). Our `Object[]` reaches that size at about 40% of the entries at which HashMap's table does.
-  Building or copying many short-lived maps in that window is slower.
+  Building or copying many short-lived maps from that size on is slower with JDK 25 (1.1x-2.2x), not any more with JDK 27 (0.75x-0.9x): `results/builds.md`.
+- Three places in memory per hit (metadata, cells, key) against HashMap's two (table; node with key), although only two of them one after the other. Independent lookups in a tight loop, which the CPU
+  overlaps, therefore gain nothing for keys other than `Integer`.
 - A map created with a large capacity and left almost empty needs up to 4x the memory of HashMap (12-15 instead of 4 bytes per bucket).
 
 ## Races
