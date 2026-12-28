@@ -667,53 +667,61 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Inserts at the front of the bucket, as java.util.HashMap's compute methods do. The key must be absent, the bucket no tree. */
     private void addFirst(int h, K key, V value) {
         int[] mt = meta;
-        Object[] t = cells;
-        int n = 0;
+        int n; // number of other mappings in the bucket
         if (mt.length > SMALL) {
-            int mask = mask(mt), b = h & mask, m = mt[b], link = m & mask;
+            int mask = mask(mt), b = h & mask, link = mt[b] & mask;
             if (link == 0) {
-                set(mt, t, b, (h & ~mask) | 1, key, value);
+                set(mt, cells, b, (h & ~mask) | 1, key, value);
                 return;
             }
-            if (link != mask) {
-                for (int c = b; c >= 0; c = nextCell(mt, c))
-                    ++n;
-                int f = overflowCell();
-                if (f != ABSENT) {
-                    mt = meta;
-                    t = cells;
-                    set(mt, t, f, m, t[b << 1], t[(b << 1) + 1]);
-                    set(mt, t, b, (h & ~mask) | (f - mask + 1), key, value);
-                    if (n >= TREEIFY_THRESHOLD - 1)
-                        treeifyBin(h);
-                    return;
-                }
-                binForChain(b, null);
-                n = 0;
-            }
+            n = link == mask ? addFirstInBin(h, key, value) : addFirstLarge(h, key, value);
         }
-        else if (mt.length != LISTS) {
-            int first = smallHead(mt, h), c = smallCell(size);
-            for (int i = first; i >= 0; i = nextCell(mt, i))
-                ++n;
-            mt = meta;
-            t = cells;
-            t[c << 1] = key;
-            t[(c << 1) + 1] = value;
-            mt[SMALL_HEAD + c] = h;
-            setSmallLink(mt, c, first + 2);
-            changeHead(mt, t, h, (first + 1) ^ (c + 1));
-            if (n >= TREEIFY_THRESHOLD - 1)
-                treeifyBin(h);
-            return;
-        }
-        int b = h & (buckets(t) - 1);
-        Node<K,V> first = (Node<K,V>)t[b << 1];
-        for (Node<K,V> e = first; e != null; e = e.next)
-            ++n;
-        t[b << 1] = new Node<>(h, key, value, first);
+        else
+            n = mt.length == LISTS ? addFirstInBin(h, key, value) : addFirstSmall(h, key, value);
         if (n >= TREEIFY_THRESHOLD - 1)
             treeifyBin(h);
+    }
+
+    /** The bucket must not be empty. The old first mapping moves to an overflow cell. */
+    private int addFirstLarge(int h, K key, V value) {
+        int f = overflowCell(), n = 0;
+        int[] mt = meta;
+        Object[] t = cells;
+        int mask = mask(mt), b = h & mask;
+        if (f == ABSENT) {
+            binForChain(b, null);
+            return addFirstInBin(h, key, value);
+        }
+        for (int c = b; c >= 0; c = nextCell(mt, c))
+            ++n;
+        set(mt, t, f, mt[b], t[b << 1], t[(b << 1) + 1]);
+        set(mt, t, b, (h & ~mask) | (f - mask + 1), key, value);
+        return n;
+    }
+
+    private int addFirstSmall(int h, K key, V value) {
+        int c = smallCell(size), n = 0;
+        int[] mt = meta;
+        Object[] t = cells;
+        int first = smallHead(mt, h);
+        for (int i = first; i >= 0; i = nextCell(mt, i))
+            ++n;
+        t[c << 1] = key;
+        t[(c << 1) + 1] = value;
+        mt[SMALL_HEAD + c] = h;
+        setSmallLink(mt, c, first + 2);
+        changeHead(mt, t, h, (first + 1) ^ (c + 1));
+        return n;
+    }
+
+    private int addFirstInBin(int h, K key, V value) {
+        Object[] t = cells;
+        int b = (h & (buckets(t) - 1)) << 1, n = 0;
+        Node<K,V> first = (Node<K,V>)t[b];
+        for (Node<K,V> e = first; e != null; e = e.next)
+            ++n;
+        t[b] = new Node<>(h, key, value, first);
+        return n;
     }
 
     /* ---------------- Bins -------------- */
