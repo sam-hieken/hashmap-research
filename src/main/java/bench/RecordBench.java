@@ -24,9 +24,11 @@ public class RecordBench {
     @SuppressWarnings("unchecked")
     final Map<String, Object>[] records = new Map[1024];
     final String[] words = new String[4096];
+    Map<Object, Object> alphabet;
     int at;
 
     @Setup
+    @SuppressWarnings("unchecked")
     public void setup() {
         SplittableRandom r = new SplittableRandom(42);
         for (int i = 0; i < words.length; i++) {
@@ -38,6 +40,7 @@ public class RecordBench {
         Maps.warmUpWithMixedKeys(impl);
         for (int i = 0; i < records.length; i++)
             records[i] = record(i);
+        alphabet = (Map<Object, Object>)alphabetBuild();
     }
 
     private Map<String, Object> record(int i) {
@@ -114,6 +117,26 @@ public class RecordBench {
     @Benchmark
     public long letterStream() {
         return letters(word()).entrySet().stream().mapToLong(e -> Math.max(0, (long)e.getValue() - ((int)e.getKey() & 1))).sum();
+    }
+
+    /** The same 26 keys with consecutive hash codes, one mapping more than a table of 32 buckets can hold. As in Renaissance's mnemonics. */
+    @Benchmark
+    public Object alphabetBuild() {
+        Map<Object, Object> m = Maps.create(impl);
+        for (char c = 'A'; c <= 'Z'; c++)
+            m.put(c, this);
+        return m;
+    }
+
+    /** Looks up the letters of a word there. Reported per word. */
+    @Benchmark
+    public int alphabetGet() {
+        String w = word();
+        int n = 0;
+        for (int i = 0; i < w.length(); i++)
+            if (alphabet.get((char)(w.charAt(i) - 32)) == this)
+                n++;
+        return n;
     }
 
     /** All together: build, copy, change the copy, iterate over it, look up. */

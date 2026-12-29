@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plants one bug at a time in research/HashMap.java and checks that research.Fuzz notices. usage: bench/mutate.py [bug ...]   (about 2 minutes for all)
 A bug that is "NOT CAUGHT" means a hole in the fuzzer. "ANCHOR" means the source has changed: adapt the replacement below."""
-import concurrent.futures, os, shutil, subprocess, sys
+import concurrent.futures, os, shutil, subprocess, sys, zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC, OUT = ROOT + '/src/main/java/research/', ROOT + '/target/mutants/'
 ENV = {k: v for k, v in os.environ.items() if k not in ('JAVA_TOOL_OPTIONS', '_JAVA_OPTIONS')}
@@ -30,8 +30,14 @@ BUGS = {
  'integers_copy': ('                    loadFactor = o.loadFactor;\n', ''),
  'integers_other_key': ('(loadFactor > 0 && key instanceof Integer)', '(loadFactor > 0)'),
  'integers_null_key': ('if (!(key instanceof Integer) && loadFactor > 0)', 'if (key != null && !(key instanceof Integer) && loadFactor > 0)'),
- 'same_hash_large': ('return link <= 1 ? ABSENT : findFurther(mt, h, key, link);\n    }\n\n    /** Continues find in a small', 'return ABSENT;\n    }\n\n    /** Continues find in a small'),
- 'same_hash_small': ('        if (mt.length <= SMALL)\n            return findSmallFurther(mt, h, key, c);\n        int link', '        if (mt.length <= SMALL)\n            return ABSENT;\n        int link'),
+ 'same_hash': ('                return findOther(mt, h, key, c);', '                return ABSENT;'),
+ 'high_bits_empty': ('return link == 0 ? ABSENT : link == mask ? IN_BIN : c;', 'return link == mask ? IN_BIN : c;'),
+ 'high_bits_bin': ('return link == 0 ? ABSENT : link == mask ? IN_BIN : c;', 'return link == 0 ? ABSENT : c;'),
+ 'high_bits_chain': ('                m = mt[c = mask + link - 1];\n                if (Integer.compareUnsigned(m ^ h, mask) <= 0)', '                m = mt[c = mask + link - 1];\n                if (Integer.compareUnsigned(m ^ h, mask) < 0)'),
+ 'blocks_bin': ('                    meta[c] = 0;\n', ''),
+ 'blocks_bin_cell': ('                    cells[c << 1] = null;\n', ''),
+ 'blocks_wrong': ('wrong = (c ^ oldCap) << 1;', 'wrong = (b + oldCap) << 1;'),
+ 'blocks_empty': (' & (-link >> 31); // 0', '; // 0'),
  'packed_chain': ('if ((c = nextCell) >= 0 && (b = smallLink(mt, c)) != 1) {', 'if ((c = nextCell) >= 0 && (b = smallLink(mt, c)) != 1 && b != 5) {'),
  'packed_relocate': ('index = 1 + (mt[SMALL_HEAD + c] & (cap - 1));', 'index = mt[SMALL_HEAD + c] & (cap - 1);'),
  'packed_heads': ('& (-1L >>> (64 - (cap << 2)));', ';'),
@@ -55,7 +61,8 @@ def plant(name):
     shutil.rmtree(d, ignore_errors=True); os.makedirs(d + '/research')
     text = source.replace(old, new)
     if name == 'stale_arrays':
-        text = text.replace('        // Whether a cell is occupied and whether its chain continues are coin tosses', '        int[] mt = meta; Object[] t = cells;\n        // Whether', 1)
+        text = text.replace('        int oldMask = oldCap - 1, mask = cap - 1;\n', '        int oldMask = oldCap - 1, mask = cap - 1; int[] mt = meta; Object[] t = cells;\n', 1)
+    if name.startswith('blocks_') or zlib.crc32(name.encode()) % 2: text = text.replace('BLOCKS = 1 << 14;', 'BLOCKS = 64;')  # see bench/fuzz.sh
     open(d + '/research/HashMap.java', 'w').write(text); shutil.copy(SRC + 'Fuzz.java', d + '/research/')
     c = run(['javac', '-nowarn', '-d', 'classes', 'research/HashMap.java', 'research/Fuzz.java'], d)
     if c.returncode: return name, 'DOES NOT COMPILE ' + c.stderr[:300]

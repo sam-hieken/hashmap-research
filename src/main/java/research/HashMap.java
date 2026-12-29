@@ -113,6 +113,9 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     /** Largest meta.length of a small table; meta.length of a table of lists. */
     static final int SMALL = SMALL_HEAD + SMALL_CELLS, LISTS = 2;
 
+    /** Number of buckets from which on tables grow by copying blocks, see copyHomes. */
+    static final int BLOCKS = 1 << 14;
+
     /** Special values where a cell is expected: no mapping; the mapping is in a node of a bin. */
     static final int ABSENT = -1, IN_BIN = -2;
 
@@ -418,59 +421,52 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
     /**
      * Cell of the mapping for key, or ABSENT, or IN_BIN if {@link #binNode} must be asked. The table must be allocated.
-     * The first cell has code of its own, because a loop with a call of equals in it makes the JIT compiler keep everything on the stack. The code for
-     * small tables is here and not in another method, because that would not be inlined in programs that use large maps more often. And both kinds share
-     * one comparison: with two, the machine code of the callers becomes too big to be inlined.
+     * <p>The search for the hash is separate from the comparison of the key, for the JIT compiler: a loop that calls equals makes it keep everything on the
+     * stack, and any real call here prevents it from loading the table only once if a program looks up many keys in the same map. The call of findOther does
+     * not count, as long as there never were two different keys with the same hash.
      */
     final int find(int h, Object key) {
         int[] mt = meta;
+        int c = cellOf(mt, h);
+        if (c >= 0) {
+            Object k = cells[c << 1];
+            if (k != key && !isEqual(k, key))
+                return findOther(mt, h, key, c);
+        }
+        return c;
+    }
+
+    /** First cell with this hash, or ABSENT, or IN_BIN. */
+    private static int cellOf(int[] mt, int h) {
         int c;
         if (mt.length > SMALL) {
             int mask = mask(mt), m = mt[c = h & mask], link = m & mask;
-            if (((m ^ h) & ~mask) != 0 || link == 0 || link == mask)
-                return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(mt, h, key, link);
+            if (Integer.compareUnsigned(m ^ h, mask) <= 0) // the high bits are equal; that can also happen for an empty cell and a bin
+                return link == 0 ? ABSENT : link == mask ? IN_BIN : c;
+            if (link == mask)
+                return IN_BIN;
+            while (link > 1) {
+                m = mt[c = mask + link - 1];
+                if (Integer.compareUnsigned(m ^ h, mask) <= 0)
+                    return c;
+                link = m & mask;
+            }
+            return ABSENT;
         }
-        else {
-            if ((c = smallHead(mt, h)) < 0)
-                return mt.length == LISTS ? IN_BIN : ABSENT;
-            if (mt[SMALL_HEAD + c] != h)
-                return findSmallFurther(mt, h, key, c);
-        }
-        Object k = cells[c << 1];
-        return k == key || isEqual(k, key) ? c : findOther(mt, h, key, c);
+        c = smallHead(mt, h);
+        while (c >= 0 && mt[SMALL_HEAD + c] != h)
+            c = smallLink(mt, c) - 2;
+        return c >= 0 ? c : mt.length == LISTS ? IN_BIN : ABSENT;
     }
 
-    /** Continues find behind cell c, whose key has the same hash but is another one. */
+    /** Continues find behind cell c, whose key has the same hash but is another one. Gets meta from find: if the field has changed meanwhile, c would not fit. */
     private int findOther(int[] mt, int h, Object key, int c) {
-        if (mt.length <= SMALL)
-            return findSmallFurther(mt, h, key, c);
-        int link = mt[c] & mask(mt);
-        return link <= 1 ? ABSENT : findFurther(mt, h, key, link);
-    }
-
-    /** Continues find in a small table behind cell c. This and findFurther get meta from find: if the field has changed meanwhile, the rest would not fit. */
-    private int findSmallFurther(int[] mt, int h, Object key, int c) {
-        while ((c = smallLink(mt, c) - 2) >= 0)
-            if (mt[SMALL_HEAD + c] == h) {
+        while ((c = nextCell(mt, c)) >= 0)
+            if (hashAt(mt, c, h & mask(mt)) == h) {
                 Object k = cells[c << 1];
                 if (k == key || isEqual(k, key))
                     return c;
             }
-        return ABSENT;
-    }
-
-    /** Continues find in a large table behind a cell with this link. */
-    private int findFurther(int[] mt, int h, Object key, int link) {
-        int mask = mask(mt);
-        do {
-            int c = mask + link - 1, m = mt[c];
-            if (((m ^ h) & ~mask) == 0) {
-                Object k = cells[c << 1];
-                if (k == key || isEqual(k, key))
-                    return c;
-            }
-            link = m & mask;
-        } while (link != 1);
         return ABSENT;
     }
 
@@ -987,32 +983,18 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             rehashSmall(om, ot, oldCap);
             return;
         }
-        // Whether a cell is occupied and whether its chain continues are coin tosses for the branch predictor. So collect the answers for
-        // a group of cells in bit masks without branching, and then loop over the bits.
         int oldMask = oldCap - 1, mask = cap - 1;
         for (int g = 0; g < oldCap; g += 64) {
-            long first = 0, more = 0;
-            for (int b = Math.min(g + 64, oldCap); --b >= g; ) {
-                int link = om[b] & oldMask;
-                first = (first << 1) | (-link >>> 31);
-                more = (more << 1) | ((1 - link) >>> 31);
-            }
             int[] mt = meta; // here, because add may have replaced them by longer ones
             Object[] t = cells;
-            // The first mapping of a bucket is also the first of its new bucket, and all other mappings of that come from the same old bucket.
-            for (; first != 0; first &= first - 1) {
-                int b = g + Long.numberOfTrailingZeros(first), m = om[b];
-                if ((m & oldMask) != oldMask) {
-                    int h = (m & ~oldMask) | b, c = h & mask;
-                    t[c << 1] = ot[b << 1];
-                    t[(c << 1) + 1] = ot[(b << 1) + 1];
-                    mt[c] = (h & ~mask) | 1;
-                }
-            }
+            long more = oldCap < BLOCKS ? moveHomes(om, ot, mt, t, g, oldCap) : copyHomes(om, ot, mt, t, g, oldCap);
             for (; more != 0; more &= more - 1) {
                 int b = g + Long.numberOfTrailingZeros(more), link = om[b] & oldMask;
                 if (link == oldMask) {
                     Node<K,V> e = (Node<K,V>)ot[b << 1];
+                    int c = ((om[b] & ~oldMask) | b) & mask; // undo what copyHomes did: a bin is no mapping
+                    cells[c << 1] = null;
+                    meta[c] = 0;
                     if (e instanceof TreeNode) {
                         if (e.next == null) // java.util.HashMap moves a lone node as it is, so this stays a tree
                             setBin(e.hash & mask, e);
@@ -1030,6 +1012,52 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                     } while (link != 1);
             }
         }
+    }
+
+    /*
+     * The first mapping of old bucket b is also the first of its new bucket, b or b + oldCap, and all other mappings of that come from the same old bucket.
+     * Whether a cell is occupied, where its mapping goes and whether its chain continues are coin tosses for the branch predictor. So both of the following
+     * methods avoid branches on that. They move the first mappings of up to 64 buckets from g on, and return a bit mask of the buckets that have more.
+     */
+
+    /** Collects the occupied cells in a bit mask, and then loops over the bits. */
+    private static long moveHomes(int[] om, Object[] ot, int[] mt, Object[] t, int g, int oldCap) {
+        int oldMask = oldCap - 1, mask = oldMask + oldCap;
+        long first = 0, more = 0;
+        for (int b = Math.min(g + 64, oldCap); --b >= g; ) {
+            int link = om[b] & oldMask;
+            first = (first << 1) | (-link >>> 31);
+            more = (more << 1) | ((1 - link) >>> 31);
+        }
+        for (; first != 0; first &= first - 1) {
+            int b = g + Long.numberOfTrailingZeros(first), m = om[b];
+            if ((m & oldMask) != oldMask) {
+                int h = (m & ~oldMask) | b, c = h & mask;
+                t[c << 1] = ot[b << 1];
+                t[(c << 1) + 1] = ot[(b << 1) + 1];
+                mt[c] = (h & ~mask) | 1;
+            }
+        }
+        return more;
+    }
+
+    /**
+     * Copies all cells to both places, and then clears the wrong ones. Faster for big tables: copying a block needs one garbage collector barrier, moving
+     * single references needs one for each, and those are expensive if the array is not in the young generation. Copies bins too.
+     */
+    private static long copyHomes(int[] om, Object[] ot, int[] mt, Object[] t, int g, int oldCap) {
+        int oldMask = oldCap - 1, mask = oldMask + oldCap;
+        System.arraycopy(ot, g << 1, t, g << 1, 128);
+        System.arraycopy(ot, g << 1, t, (g + oldCap) << 1, 128);
+        long more = 0;
+        for (int b = g + 64; --b >= g; ) {
+            int m = om[b], link = m & oldMask, h = (m & ~oldMask) | b, c = h & mask, wrong = (c ^ oldCap) << 1;
+            t[wrong] = null;
+            t[wrong + 1] = null;
+            mt[c] = ((h & ~mask) | 1) & (-link >> 31); // 0 if the cell is empty
+            more = (more << 1) | ((1 - link) >>> 31);
+        }
+        return more;
     }
 
     /** Moves everything from a small table or a table of lists to the new one, which is empty. */
