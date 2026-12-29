@@ -19,4 +19,9 @@ if [ "$1" = jdk27 ] && [ ! -x target/tools/jdk27/bin/java ]; then
   curl -sSfL -o "$f" "https://api.adoptium.net/v3/binary/latest/27/ga/linux/x64/jdk/hotspot/normal/eclipse"
   tar xzf "$f" -C target/tools/jdk27 --strip-components=1; rm "$f"
 fi
+# Renaissance (application benchmarks, 440 MB): bench/setup-tools.sh renaissance
+if [ "$1" = renaissance ] && [ ! -f target/tools/renaissance/renaissance.jar ]; then
+  mkdir -p target/tools/renaissance
+  curl -sSfL -o target/tools/renaissance/renaissance.jar "https://github.com/renaissance-benchmarks/renaissance/releases/download/v0.16.1/renaissance-gpl-0.16.1.jar"
+fi
 echo ready

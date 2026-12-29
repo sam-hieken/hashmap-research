@@ -2,7 +2,7 @@
 # Real work on the patched and the unpatched image, after jdkpatch/build.sh:
 #   jdkpatch/realworld.sh compare   javac and javadoc output of real projects must be byte-identical (about 5 min)
 #   jdkpatch/realworld.sh testlib   Guava testlib's suites for java.util's collections (about 1 min)
-#   jdkpatch/realworld.sh diff      random operations and serialization on the four classes, transcripts must be equal
+#   jdkpatch/realworld.sh diff      random operations and serialization on the four classes, outputs must be equal
 #   jdkpatch/realworld.sh suites    Guava's and Commons Collections' own tests (long; give the machine to it)
 # compare comes first: the others use its downloads and class files. Needs git, curl.
 set -eu
@@ -88,6 +88,14 @@ difftest() {
     # and each reads the streams the other wrote
     [ "$("$P/bin/java" -cp "$D" Diff "$D/unpatched.txt" | md5sum)" = "$("$U/bin/java" -cp "$D" Diff "$D/patched.txt" | md5sum)" ] &&
         echo CROSS DESERIALIZATION IDENTICAL
+    # Integer-only maps, maps that had other keys, unusual and illegal load factors
+    "$U/bin/javac" -d "$D" "$root/jdkpatch/tests/SerialCheck.java"
+    "$U/bin/java" -cp "$D" SerialCheck > "$D/serial-unpatched.txt"
+    "$P/bin/java" -cp "$D" SerialCheck > "$D/serial-patched.txt"
+    cmp "$D/serial-unpatched.txt" "$D/serial-patched.txt" && echo SERIALIZED BYTES IDENTICAL
+    "$P/bin/java" -cp "$D" SerialCheck "$D/serial-unpatched.txt" > "$D/read-patched.txt"
+    "$U/bin/java" -cp "$D" SerialCheck "$D/serial-patched.txt" > "$D/read-unpatched.txt"
+    cmp "$D/read-unpatched.txt" "$D/read-patched.txt" && echo CROSS READING IDENTICAL
 }
 
 suites() {

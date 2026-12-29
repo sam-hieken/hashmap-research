@@ -40,8 +40,8 @@ Needs JDK 25 with jmods (tested: Ubuntu's 25.0.5.1) and python3; the test script
 
 ## Results
 
-All numbers below are for `src/main/java/research/HashMap.java` at **commit 81fed75** (int[] metadata).
-Runs on the older long[] version (commit 9d89fff) are not reported. "Unpatched" is `image-unpatched`.
+All numbers below are for `src/main/java/research/HashMap.java` as of **commit 225b21b** (unchanged at 61baa2b, where they were run;
+Integer-only maps compare keys without loading them, marked by a negative `loadFactor` field). "Unpatched" is `image-unpatched`.
 
 | Test group | patched pass / fail | unpatched pass / fail |
 |---|---|---|
@@ -50,8 +50,9 @@ Runs on the older long[] version (commit 9d89fff) are not reported. "Unpatched" 
 | jtreg `java/io/Serializable`, `java/beans/XMLEncoder`, `java/lang/invoke`; 4 excluded on each | 481 / 2 | 481 / 2 |
 | Guava testlib suites for java.util maps, sets, lists, queues (369,714 cases) | 22 failures | the same 22 |
 | `tests/Diff.java`: 1500 random programs on the four classes, incl. serialized bytes and reading each other's streams | identical | (reference) |
-| javac: class files of this repo's `src`, commons-lang, commons-collections (main, tests), Guava (main, testlib, tests), 7,267 classes | byte-identical | (reference) |
+| javac: class files of this repo's `src`, commons-lang, commons-collections (main, tests), Guava (main, testlib, tests), 7,269 classes | byte-identical | (reference) |
 | javadoc of Guava, 4,519 files | byte-identical | (reference) |
+| `tests/SerialCheck.java`: 3,640 streams (Integer-only maps, maps that had other keys, subclasses, clones, sets; load factors 0.001 to `Infinity`) and 7 streams with an edited, mostly illegal load factor | identical bytes, same reading and same exceptions in both directions | (reference) |
 
 The differences and failures:
 
@@ -64,6 +65,10 @@ The differences and failures:
   Their causes were not investigated beyond that (they look environmental, since they happen without the change).
 - Guava testlib's 22 failures are in other JDK classes' suites as well (e.g. Hashtable, ConcurrentHashMap) and have the same names
   on both.
+
+The negative sign of `loadFactor` never leaves `java.util.HashMap`: `loadFactor()` and `writeObject` give the positive value, and
+`LinkedHashMap`, which reads the field directly, never gets it negated because it overrides every method that would (checked by
+reflection once: of `HashMap`'s public methods only `size`, `isEmpty` and `clone` are inherited). No test reads the field by reflection.
 
 **No behavioural defect of the new HashMap was found in what was run.**
 
@@ -93,8 +98,7 @@ only by the difference between the two images. It takes well over 15 minutes per
 
 Downloads and results go to `target/jdkpatch/work/` (set `JDKPATCH_WORK` to keep them elsewhere). The test list is in `test.sh`;
 results are in `work/JTreport/<group>-<patched|unpatched>/text/summary.txt`.
-`test.sh` with a single directory and `realworld.sh compare|testlib|diff` were run as committed; the full `test.sh` and
-`realworld.sh suites` scripts were not run end to end in this form (the numbers above come from the same commands typed by hand
-or from the scripts' earlier forms).
+`test.sh` (without arguments and with directories) and `realworld.sh compare|testlib|diff` were run end to end as committed;
+`realworld.sh suites` was not.
 
 Files derived from OpenJDK (the generated sources, `tests/WhiteBoxResizeTest.java`) keep its GPLv2 + Classpath exception header.

@@ -54,6 +54,10 @@ HashMap is not thread-safe, but programs with a race usually get away with a sta
 `meta` with old `cells`. So writers store `cells` first and readers load `meta` first; on x86 a reader then never sees a `cells` array that is too short.
 This is a courtesy, not a guarantee.
 
+One difference remains, and it cannot be avoided without nodes: hash, key and value are read one after the other from arrays that a writer may change in between. If another thread removes a mapping and
+puts a new one into the same cell, or makes the table grow, at just that moment, a reader can get the **value of another key**. HashMap's reader holds a node, whose key and hash never change, and gets an old value or none.
+Programs that rely on this are wrong already, but this is a new way for them to fail.
+
 ## Known differences from java.util.HashMap (all outside its specification)
 
 Everything else is checked by `bench/contract.sh` (1.1 million scenarios, with `java.util.HashMap` as the reference) and `bench/fuzz.sh`.

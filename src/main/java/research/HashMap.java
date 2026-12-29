@@ -365,14 +365,13 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 if (k == key || isEqual(k, key))
                     return c;
             }
-            return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(h, key, link);
+            return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(mt, h, key, link);
         }
-        return findSmall(h, key);
+        return findSmall(mt, h, key);
     }
 
-    /** find in a small table or a table of lists. */
-    private int findSmall(int h, Object key) {
-        int[] mt = meta;
+    /** find in a small table or a table of lists. This and findFurther get meta from find: if the field has changed meanwhile, the rest would not fit. */
+    private int findSmall(int[] mt, int h, Object key) {
         for (int c = smallHead(mt, h); c >= 0; c = smallLink(mt, c) - 2)
             if (mt[SMALL_HEAD + c] == h) {
                 Object k = cells[c << 1];
@@ -383,8 +382,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
     }
 
     /** Continues find in a large table behind a cell with this link. */
-    private int findFurther(int h, Object key, int link) {
-        int[] mt = meta;
+    private int findFurther(int[] mt, int h, Object key, int link) {
         int mask = mask(mt);
         do {
             int c = mask + link - 1, m = mt[c];
