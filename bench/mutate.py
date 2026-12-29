@@ -30,6 +30,18 @@ BUGS = {
  'integers_copy': ('                    loadFactor = o.loadFactor;\n', ''),
  'integers_other_key': ('(loadFactor > 0 && key instanceof Integer)', '(loadFactor > 0)'),
  'integers_null_key': ('if (!(key instanceof Integer) && loadFactor > 0)', 'if (key != null && !(key instanceof Integer) && loadFactor > 0)'),
+ 'same_hash_large': ('return link <= 1 ? ABSENT : findFurther(mt, h, key, link);\n    }\n\n    /** Continues find in a small', 'return ABSENT;\n    }\n\n    /** Continues find in a small'),
+ 'same_hash_small': ('        if (mt.length <= SMALL)\n            return findSmallFurther(mt, h, key, c);\n        int link', '        if (mt.length <= SMALL)\n            return ABSENT;\n        int link'),
+ 'packed_chain': ('if ((c = nextCell) >= 0 && (b = smallLink(mt, c)) != 1) {', 'if ((c = nextCell) >= 0 && (b = smallLink(mt, c)) != 1 && b != 5) {'),
+ 'packed_relocate': ('index = 1 + (mt[SMALL_HEAD + c] & (cap - 1));', 'index = mt[SMALL_HEAD + c] & (cap - 1);'),
+ 'packed_heads': ('& (-1L >>> (64 - (cap << 2)));', ';'),
+ 'packed_order': ('                c = ((links >>> ((c - 1) << 2)) & 15) - 1; // links', '                c = 0; // links'),
+ 'packed_visit_next': ('n >= 0 && (nh & (cap - 1)) == b, nh, nk)', 'n >= 0, nh, nk)'),
+ 'packed_visit_rest': ('traverse(what, f, b + 1, capacity() == cap ? cap : 0,', 'traverse(what, f, b + 1, cap,'),
+ 'packed_copy_equal': ('                    if (mt[SMALL_HEAD + last] == h)\n', '                    if (false)\n'),
+ 'packed_copy_hash': ('            if ((h = hash(k)) != om[SMALL_HEAD + c])\n                return failed | (h & 0xFFFFFFFFL);', '            h = om[SMALL_HEAD + c];'),
+ 'packed_copy_links': ('links += (long)(i + 1) << (last << 2);', 'links += (long)i << (last << 2);'),
+ 'packed_copy_integers': ('loadFactor = Math.copySign(loadFactor, o.loadFactor);', ''),
  'clear_free_list': ('                mt[n - 2] = mask(mt) + 1;\n                mt[n - 1] = 0;', '                mt[n - 2] = mask(mt) + 1;'),
 }
 source = open(SRC + 'HashMap.java').read()

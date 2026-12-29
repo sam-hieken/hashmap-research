@@ -148,6 +148,13 @@ public class Fuzz {
         for (Changing k : ks) if (r.nextInt(4) == 0) k.h = r.nextInt(50);
         check(x.toString().equals(y.toString()) && new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()), "changed keys");
         for (Changing k : ks) check(Objects.equals(x.get(k), y.get(k)) && Objects.equals(new java.util.HashMap<>(x).get(k), new HashMap<>(y).get(k)), "changed keys, get");
+        // keys with the same hash code that become equal while they are in the map: a copy keeps only one of them
+        int number = 2 + r.nextInt(11); int[] id = new int[number];
+        class Merging { final int i; Merging(int i) { this.i = i; } public int hashCode() { return i % 5; } public boolean equals(Object o) { return o instanceof Merging m && id[i] == id[m.i]; } public String toString() { return "m" + i; } }
+        x = new java.util.HashMap<>(); y = new HashMap<>();
+        for (int i = 0; i < number; i++) { id[i] = i; Merging k = new Merging(i); x.put(k, i); y.put(k, i); }
+        for (int i = 5; i < number; i++) if (r.nextBoolean()) id[i] = i - 5;
+        check(new java.util.HashMap<>(x).toString().equals(new HashMap<>(y).toString()) && x.toString().equals(y.toString()), "keys that became equal");
     }
 
     public static void main(String[] a) {
@@ -216,11 +223,13 @@ public class Fuzz {
                         return sb.toString();
                     };
                     case 25 -> m -> { // how many mappings are visited before a structural change is reported
-                        int[] c = {0}; try { if ((z & 1) == 0) m.forEach((p, q) -> { if (++c[0] == 3) m.put("x" + z, 1); }); else m.values().forEach(q -> { if (++c[0] == 3) m.put("x" + z, 1); }); }
+                        int[] c = {0}; int at = 1 + (z >>> 3 & 7);
+                        try { if ((z & 6) == 0) m.forEach((p, q) -> { if (++c[0] == at) m.remove(p); }); else if ((z & 1) == 0) m.forEach((p, q) -> { if (++c[0] == 3) m.put("x" + z, 1); }); else m.values().forEach(q -> { if (++c[0] == 3) m.put("x" + z, 1); }); }
                         catch (ConcurrentModificationException e) { return c[0]; } return -c[0]; };
                     case 26 -> m -> { // copies, which then grow on their own
                         Map<Object, Object> c = (Map<Object, Object>)(m instanceof java.util.HashMap<Object, Object> h ? h.clone() : ((HashMap<Object, Object>)m).clone());
                         Map<Object, Object> d = m instanceof java.util.HashMap ? new java.util.HashMap<>(m) : new HashMap<>(m);
+                        if (m instanceof HashMap) { validate((HashMap<Object, Object>)c); validate((HashMap<Object, Object>)d); }
                         for (int i = z & 15; i > 0; i--) { c.put("c" + i, i); d.remove(k); d.put("d" + i, i); }
                         return c.toString() + d + m.size();
                     };

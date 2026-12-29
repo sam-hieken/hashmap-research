@@ -274,9 +274,9 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
     /**
      * Copies all mappings of o into this new map. Clones the arrays if inserting the mappings one by one would lead to the same table. That is not
-     * so if the capacity or load factor differ, or if keys have been modified since they were inserted; so like java.util.HashMap, this calls hashCode
-     * for every key, once. Bins, chains long enough to become one, and different keys with equal hashes (which may have become equal) are left to the
-     * normal way as well.
+     * so if the capacity or load factor differ (for small tables see copyPacked), or if keys have been modified since they were inserted; so like
+     * java.util.HashMap, this calls hashCode for every key, once. Bins, chains long enough to become one, and different keys with equal hashes (which
+     * may have become equal) are left to the normal way as well.
      */
     private void copy(HashMap<K,V> o) {
         int[] mt = o.meta;
@@ -284,7 +284,16 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int cap = capacity(), checked = 0; // number of mappings whose hash is known to be still valid
         boolean changed = false;           // the hash of the next one is not,
         int newHash = 0;                   // it is now this
-        if (mt.length != LISTS && o.capacity() == cap && o.loadFactor() == loadFactor) {
+        boolean same = o.capacity() == cap && o.loadFactor() == loadFactor;
+        if (isPacked(mt) && !same) {
+            long done = copyPacked(o, mt, t, cap);
+            if (done < 0)
+                return;
+            checked = (int)(done >>> 33);
+            changed = (done >>> 32 & 1) != 0;
+            newHash = (int)done;
+        }
+        else if (mt.length != LISTS && same) {
             search: {
                 for (int base = 0; base < cap; base += 64)
                     for (long bits = occupied(mt, base, cap); bits != 0; bits &= bits - 1) {
@@ -325,6 +334,59 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         }
     }
 
+    /**
+     * copy for a small table, also if the new one has another capacity. Puts the mappings into cells 0, 1, ... in the order of iteration, and collects the
+     * index and the links in two longs. Returns -1 if that worked, otherwise what copy has to know: checked << 33 | changed << 32 | newHash.
+     * Chains need no check of their length. More than 8 mappings in one bucket of a small table are impossible: a table that may hold 8 without growing
+     * is doubled when the 9th comes into the same bucket, and then may hold 16, more than a small table; and if the copy has fewer buckets than the
+     * original, it has at most 6 mappings.
+     */
+    private long copyPacked(HashMap<K,V> o, int[] om, Object[] ot, int cap) {
+        int n = o.size, mc = o.modCount, i = 0;
+        if (cap > 16 || thresholdFor(cap) >= SMALL_CELLS || n > thresholdFor(cap))
+            return 0;
+        int s = Integer.numberOfTrailingZeros(16 / cap), len = n <= 4 ? 4 : n <= 7 && s != 0 ? 7 : SMALL_CELLS;
+        int[] mt = new int[SMALL_HEAD + len];
+        Object[] t = new Object[(len << 1) + s];
+        long heads = 0, links = 0;
+        for (long order = order(om, 16 >> (ot.length - ((om.length - SMALL_HEAD) << 1))); order != 0 && i < n; order >>>= 4) {
+            int c = ((int)order & 15) - 1, h;
+            Object k = ot[c << 1];
+            long failed = (long)i << 33 | 1L << 32;
+            if ((h = hash(k)) != om[SMALL_HEAD + c])
+                return failed | (h & 0xFFFFFFFFL);
+            t[i << 1] = k;
+            t[(i << 1) + 1] = ot[(c << 1) + 1];
+            mt[SMALL_HEAD + i] = h;
+            int b = (h & (cap - 1)) << 2, last = ((int)(heads >>> b) & 15) - 1;
+            if (last < 0)
+                heads |= (long)(i + 1) << b;
+            else {
+                for (int next; ; last = next) {
+                    if (mt[SMALL_HEAD + last] == h)
+                        return failed | (h & 0xFFFFFFFFL);
+                    if ((next = ((int)(links >>> (last << 2)) & 15) - 2) < 0)
+                        break;
+                }
+                links += (long)(i + 1) << (last << 2); // 1, the end, becomes 2 + i
+            }
+            links |= 1L << (i++ << 2);
+        }
+        if (i != n || o.modCount != mc || o.meta != om)
+            return (long)i << 33;
+        mt[0] = s == 0 ? (int)heads : (int)heads * REPEAT[s];
+        mt[1] = s == 0 ? (int)(heads >>> 32) : mt[0];
+        mt[2] = (int)links;
+        mt[3] = (int)(links >>> 32);
+        cells = t;
+        meta = mt;
+        threshold = thresholdFor(cap);
+        size = n;
+        loadFactor = Math.copySign(loadFactor, o.loadFactor);
+        ++modCount;
+        return -1;
+    }
+
     private int thresholdFor(int cap) {
         float ft = (float)cap * loadFactor();
         return ft < (float)MAXIMUM_CAPACITY ? (int)ft : Integer.MAX_VALUE;
@@ -354,31 +416,47 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         return c == ABSENT ? null : binValue(h, key, null);
     }
 
-    /** Cell of the mapping for key, or ABSENT, or IN_BIN if {@link #binNode} must be asked. The table must be allocated. */
+    /**
+     * Cell of the mapping for key, or ABSENT, or IN_BIN if {@link #binNode} must be asked. The table must be allocated.
+     * The first cell has code of its own, because a loop with a call of equals in it makes the JIT compiler keep everything on the stack. The code for
+     * small tables is here and not in another method, because that would not be inlined in programs that use large maps more often. And both kinds share
+     * one comparison: with two, the machine code of the callers becomes too big to be inlined.
+     */
     final int find(int h, Object key) {
         int[] mt = meta;
+        int c;
         if (mt.length > SMALL) {
-            // The first cell has code of its own, because a loop with a call of equals in it makes the JIT compiler keep everything on the stack.
-            int mask = mask(mt), c = h & mask, m = mt[c], link = m & mask;
-            if (((m ^ h) & ~mask) == 0 && link != 0 && link != mask) {
-                Object k = cells[c << 1];
-                if (k == key || isEqual(k, key))
-                    return c;
-            }
-            return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(mt, h, key, link);
+            int mask = mask(mt), m = mt[c = h & mask], link = m & mask;
+            if (((m ^ h) & ~mask) != 0 || link == 0 || link == mask)
+                return link <= 1 ? ABSENT : link == mask ? IN_BIN : findFurther(mt, h, key, link);
         }
-        return findSmall(mt, h, key);
+        else {
+            if ((c = smallHead(mt, h)) < 0)
+                return mt.length == LISTS ? IN_BIN : ABSENT;
+            if (mt[SMALL_HEAD + c] != h)
+                return findSmallFurther(mt, h, key, c);
+        }
+        Object k = cells[c << 1];
+        return k == key || isEqual(k, key) ? c : findOther(mt, h, key, c);
     }
 
-    /** find in a small table or a table of lists. This and findFurther get meta from find: if the field has changed meanwhile, the rest would not fit. */
-    private int findSmall(int[] mt, int h, Object key) {
-        for (int c = smallHead(mt, h); c >= 0; c = smallLink(mt, c) - 2)
+    /** Continues find behind cell c, whose key has the same hash but is another one. */
+    private int findOther(int[] mt, int h, Object key, int c) {
+        if (mt.length <= SMALL)
+            return findSmallFurther(mt, h, key, c);
+        int link = mt[c] & mask(mt);
+        return link <= 1 ? ABSENT : findFurther(mt, h, key, link);
+    }
+
+    /** Continues find in a small table behind cell c. This and findFurther get meta from find: if the field has changed meanwhile, the rest would not fit. */
+    private int findSmallFurther(int[] mt, int h, Object key, int c) {
+        while ((c = smallLink(mt, c) - 2) >= 0)
             if (mt[SMALL_HEAD + c] == h) {
                 Object k = cells[c << 1];
                 if (k == key || isEqual(k, key))
                     return c;
             }
-        return mt.length == LISTS ? IN_BIN : ABSENT;
+        return ABSENT;
     }
 
     /** Continues find in a large table behind a cell with this link. */
@@ -1162,6 +1240,33 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         return (x | x >>> 24) & ((1L << cap) - 1);
     }
 
+    /** Whether this is a small table with cells, not a table of lists. */
+    static boolean isPacked(int[] mt) {
+        return mt.length <= SMALL && mt.length != LISTS;
+    }
+
+    /** The index of a small table with this capacity: for each bucket 4 bits, 0 or 1 + its first cell. */
+    static long heads(int[] mt, int cap) {
+        return ((mt[0] & 0xFFFFFFFFL) | ((long)mt[1] << 32)) & (-1L >>> (64 - (cap << 2)));
+    }
+
+    /** All cells of a small table with this capacity in the order of iteration, 4 bits for each: 1 + the cell, the first one in the lowest bits. */
+    static long order(int[] mt, int cap) {
+        long heads = heads(mt, cap);
+        long links = (mt[2] & 0xFFFFFFFFL) | ((long)mt[3] << 32), order = 0;
+        for (int shift = 0; heads != 0; ) {
+            heads >>>= Long.numberOfTrailingZeros(heads) & ~3;
+            long c = heads & 15;
+            heads ^= c;
+            do {
+                order |= c << shift;
+                shift += 4;
+                c = ((links >>> ((c - 1) << 2)) & 15) - 1; // links are 1 or 2 + the next cell
+            } while (c != 0);
+        }
+        return order;
+    }
+
     private static long occupiedHomes(int[] mt, int from, int cap) {
         long w = 0;
         int mask = cap - 1;
@@ -1250,6 +1355,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int[] mt = meta;
         Object[] t = cells;
         int mc = modCount, cap = capacity(), base = next & ~63;
+        if (c == ABSENT && next == 0 && hi == cap && isPacked(mt)) {
+            traversePacked(what, f, order(mt, cap));
+            return;
+        }
         long bits = next < hi ? occupied(mt, base, cap) & (-1L << next) : 0; // buckets still to visit, of the 64 from base on
         for (;;) {
             while (c != ABSENT) {
@@ -1304,6 +1413,33 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             if ((c = firstCell(mt, b)) == IN_BIN && (e = firstNode(t, b)) == null)
                 c = ABSENT;
         }
+    }
+
+    /** traverse for a whole small table. If a function changes the map, traverse does the rest. */
+    private void traversePacked(int what, Object f, long order) {
+        if (order == 0)
+            return;
+        int[] mt = meta;
+        Object[] t = cells;
+        int mc = modCount, n = ((int)order & 15) - 1, h, nh = mt[SMALL_HEAD + n];
+        Object k, nk = t[n << 1];
+        do {
+            int c = n;
+            h = nh;
+            k = nk;
+            order >>>= 4;
+            if ((n = ((int)order & 15) - 1) >= 0) {
+                nh = mt[SMALL_HEAD + n];
+                nk = t[n << 1];
+            }
+            visit(what, f, h, (K)k, (V)t[(c << 1) + 1], c, null);
+            if (meta != mt || modCount != mc) {
+                int cap = 16 >> (t.length - ((mt.length - SMALL_HEAD) << 1)), b = h & (cap - 1);
+                Position<K,V> p = after(h, k, n >= 0 && (nh & (cap - 1)) == b, nh, nk);
+                traverse(what, f, b + 1, capacity() == cap ? cap : 0, p.bucket, p.cell, p.node);
+                return;
+            }
+        } while (n >= 0);
     }
 
     /** A place in the table: a cell, or IN_BIN and a node, or ABSENT. */
@@ -1376,6 +1512,11 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         if (size > 0 && mt != null) {
             Object[] t = cells;
             int cap = capacity(), i = 0;
+            if (isPacked(mt)) {
+                for (long o = order(mt, cap); o != 0; o >>>= 4)
+                    r[i++] = t[((((int)o & 15) - 1) << 1) + which];
+                return a;
+            }
             for (int base = 0; base < cap; base += 64)
             for (long bits = occupied(mt, base, cap); bits != 0; bits &= bits - 1) {
                 int b = base + Long.numberOfTrailingZeros(bits), c = firstCell(mt, b);
@@ -1867,9 +2008,9 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         Object[] t;
         int cap;               // its capacity
         int index;             // next bucket to look at
-        int base;              // first of the 64 buckets that bits is about
+        int base;              // first of the 64 buckets that bits is about; or -1: the table is small, and bits are the cells after nextCell, see order
         long bits;             // non-empty buckets from index on, see occupied
-        int bucket;            // the bucket of the next mapping
+        int bucket;            // the bucket of the next mapping (index and bucket are not used if base is -1)
         int nextCell;          // cell of the next mapping, ABSENT if none, IN_BIN if it is nextNode
         int current;           // cell of the mapping returned last, ABSENT if none or removed, IN_BIN if it is currentNode
         int currentHash;       // its hash, if it is in a cell
@@ -1883,14 +2024,34 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             if (size > 0) {
                 mt = meta;
                 t = cells;
-                bits = occupied(mt, 0, cap = capacity());
+                cap = capacity();
+                if (isPacked(mt)) {
+                    base = -1;
+                    bits = heads(mt, cap);
+                }
+                else
+                    bits = occupied(mt, 0, cap);
                 nextBucket();
             }
         }
 
+        /**
+         * Goes to the next bucket, or in a small table to the next mapping. This is one method, because the JIT compiler only inlines it if it is called
+         * most of the time. If it does not, the iterator becomes a real object, which makes iterating over small maps twice as slow.
+         */
         private void nextBucket() {
             long w = bits;
             int b, c;
+            if (base < 0) {
+                if ((c = nextCell) >= 0 && (b = smallLink(mt, c)) != 1) {
+                    nextCell = b - 2;
+                    return;
+                }
+                w >>>= Long.numberOfTrailingZeros(w) & ~3; // the next cell in the index; if w is 0, this leaves 0
+                nextCell = ((int)w & 15) - 1;
+                bits = w & ~15L;
+                return;
+            }
             do {
                 while (w == 0) {
                     if ((base += 64) >= cap) {
@@ -1925,7 +2086,7 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             current = c;
             if (c >= 0) {
                 currentHash = hashAt(mt, c, bucket);
-                if ((nextCell = nextCell(mt, c)) == ABSENT)
+                if (base < 0 || (nextCell = nextCell(mt, c)) == ABSENT)
                     nextBucket();
             }
             else if ((nextNode = (currentNode = nextNode).next) == null)
@@ -1935,6 +2096,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
 
         /** The table grew without a modCount change (a compute method did it). Finds the next mapping in the new one. */
         private int relocate(int c) {
+            if (base < 0) {
+                base = 0;
+                index = 1 + (mt[SMALL_HEAD + c] & (cap - 1));
+            }
             Position<K,V> p = c >= 0 ? positionOf(hashAt(mt, c, bucket), t[c << 1])
                 : nextNode instanceof RemovedNode ? new Position<>(IN_BIN, nextNode, bucket) : positionOf(nextNode.hash, nextNode.key);
             mt = meta;

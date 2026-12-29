@@ -15,7 +15,7 @@ for fi,f in enumerate(files):
         if im not in impls: impls.append(im)
 mid=(lambda x: sorted(x)[len(list(x))//4]) if '--low' in sys.argv else st.median
 print('| case | '+' | '.join(impls)+' |'); print('|---|'+'---:|'*len(impls))
-for k in sorted(D):
+for k in sorted(D, key=lambda k: (k[0], k[1:-1], k[-1])):
     c=[]; base=D[k].get(impls[0],{})
     for im in impls:
         v=D[k].get(im)

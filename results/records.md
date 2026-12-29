@@ -1,0 +1,44 @@
+# Small maps that all look alike: HashMap at its best (fourth session)
+
+`bench.RecordBench`: records as maps with 3 to 8 mappings, always with the same few `String` literals as keys, as in parsed JSON or attributes. Ratio to `java.util.HashMap`'s time, lower is better,
+median of three rounds [lowest-highest round]. G1, heap 2.5 GB, 4 vCPUs of a shared host. Raw data: `results/records/`.
+
+## Why this benchmark
+
+The first final benchmarks had one bad number: the workload `records` took 1.30x as long as with HashMap, although every single operation had looked good. The reason: `MapBench` and `BulkBench` give every map
+other keys. Then HashMap's branches ("is this bucket empty?", "is there another node?") are coin tosses, each wrong guess costs the CPU about 15-20 cycles, and our map, which has fewer such branches, wins.
+If all maps have the same keys, the CPU has learned the pattern, everything is in the fastest cache, and keys are found by identity. Then only the number of instructions counts, and HashMap needs fewer.
+
+Real programs are somewhere in between.
+
+## What was found and fixed
+
+| ns per map | JDK | before (`887ae6d`) | now |
+|---|---:|---:|---:|
+| all together: build, copy, change, iterate, look up | 155.02 | 217.12 **1.36x** [1.34-1.45] | 206.12 **1.32x** [1.27-1.35] |
+| build | 66.36 | 73.33 **1.11x** [1.09-1.14] | 75.10 **1.13x** [1.11-1.16] |
+| copy | 86.36 | 95.81 **1.10x** [1.10-1.11] | 87.91 **1.02x** [1.01-1.08] |
+| `forEach` | 19.90 | 46.66 **2.35x** [2.34-2.40] | 37.68 **1.88x** [1.88-1.95] |
+| three lookups | 5.98 | 12.09 **2.02x** [1.99-2.11] | 7.38 **1.23x** [1.20-1.26] |
+| iterate over the entries | 22.05 | 51.10 **2.32x** [2.32-2.35] | 44.33 **2.03x** [1.95-2.05] |
+| replace a value | 7.26 | 6.11 **0.87x** [0.79-0.88] | 7.42 **1.05x** [0.94-1.06] |
+
+- **Lookups:** the search in small tables was a method of its own. In a program that also uses large maps the JIT compiler considered it rare and did not inline it. Now `find` checks the first cell of both kinds of
+  table itself. That helps with other keys as well: misses in maps up to 12 entries went from about 0.95x to about 0.85x.
+- **Iteration:** the iterator asked for every mapping: which bucket is next, which cell is its first, what is the hash, is there a next cell. Now it reads the buckets of a small table one after the other from a 64-bit
+  number. Maps with different keys: 0.56x/0.61x/0.92x -> 0.43x/0.51x/0.81x at 1/4/12 entries (`String` keys); `forEach` 1.09x -> 0.71x at 12.
+- **Copying:** `new HashMap<>(m)` picks the smallest capacity, which often is not that of `m`. Then we inserted every mapping separately. Now the new table is built in one pass: 0.88x -> 0.63x at 4 entries.
+
+## What remains
+
+- Iterating over maps that all look alike takes about twice as long as with HashMap. A minimal iterator written as a test, which could do nothing but iterate over small tables, still needed 1.8x: walking through 16 slots
+  without a single wrong guess is hard to beat.
+- Building small maps takes 1.1x-1.2x.
+
+## Tried and rejected
+
+| Idea | Result |
+|---|---|
+| Work out the order of all cells first, as 13 x 4 bits in a `long`, then only shift | Slower than finding the next cell on demand (iteration 2.42x against 2.10x; raw data not kept). Used in `forEach` and `toArray` |
+| A tiny `putVal` that only decides between two methods, to save one call | No gain: builds 1.16x instead of 1.11x |
+| The first cell of small tables in `find`, with a comparison of its own | `merge` became too big to be inlined: 1.15x-1.24x with `String` keys, 1-12 entries. Now both kinds of table share one comparison: 1.00x-1.08x |

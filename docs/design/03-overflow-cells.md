@@ -18,8 +18,8 @@ bucket index is 16 x 4 bits. Chains of more than 8 become HashMap's own red-blac
 | Hash and link in 32 bits | The low bits of the hash equal the bucket number, so the link is stored there | With 64 bits per cell the map needed 1.25x HashMap's memory right after a resize, now 0.94x (1.15x with compact object headers) | Lea's 2009 sketches packed links with hash bits; Guava's CompactHashMap does too |
 | Small maps | Packed cells, 4-bit bucket index | Half of HashMap's memory at 12 entries; growing is an array copy, not a rehash. 4, then 13 cells | Python's compact dict (proposed 2012, CPython 3.6) is the same idea with an index of bytes |
 | Resize | One pass that collects "occupied" bits for 64 cells without branches, then moves the first mappings, then the others | Which cells are occupied is a coin toss that costs a branch misprediction each | Bit masks: Swiss tables (Abseil, Go 1.24, hashbrown). For resizing and iteration of chained tables: not found |
-| Iteration | Same bit masks | Same reason; 0.6-0.9x HashMap's time on small maps | |
-| Copying a map | Clone the two arrays if every key still has the stored hash | `hashCode` is still called once for every key, so maps with modified keys are repaired as before | |
+| Iteration | Large tables: the same bit masks. Small tables: read bucket after bucket from the 64-bit index | Same reason; `results/final.md` | |
+| Copying a map | Clone the two arrays if every key still has the stored hash. A small table whose copy needs another capacity (usual: `new HashMap<>(m)` picks the smallest) is rebuilt in one pass, with index and links in two local variables | `hashCode` is still called once for every key, so maps with modified keys are repaired as before | |
 | Maps with only `Integer` keys | A lookup with an `Integer` is decided by the hash; the key object is not loaded | HashMap's hash of an `Integer` is one-to-one, and the key object is the most expensive access of a hit: 0.44x instead of 1.18x at 1M entries. Costs a type check per insertion (builds of small maps 1.05x) | The flag: CPython (dicts with only strings), PyPy (strategies). Not found: a per-map flag that makes the key's load unnecessary (research 05) |
 | Where that flag is | The sign of `loadFactor` | A field of its own costs 8 bytes per map without compact object headers. A boolean would be cleaner once these are the default | |
 | Removal in small maps | Leave a hole, reuse it later | Filling the hole with the last mapping made remove + put 10-20% slower | |
@@ -29,6 +29,10 @@ bucket index is 16 x 4 bits. Chains of more than 8 become HashMap's own red-blac
 
 - **Vary the keys.** Rebuilding a map from the same 12 or 1500 keys lets the branch predictor learn the whole build. HC "built tiny maps at 0.7x" that way;
   with different keys each time it was 1.1-1.3x.
+- **Also measure HashMap at its best.** Different keys every time are HashMap's worst case, because they mislead the branch predictor. Many programs have small maps that all have the same few keys (parsed records,
+  attributes). Then only the number of instructions counts, and ours has more: `bench.RecordBench` found lookups at 2.0x and iteration at 2.5x that no other benchmark had shown (`results/records.md`).
+- **What is inlined depends on the mix of maps in the program.** A method for small tables only, called from a method for all tables, is "too big" to inline in a program that uses large maps more often. So the first
+  cell of a small table is checked in `find` itself: lookups in small maps went from 2.0x to 1.2x. The same idea for `put` did not help.
 - **Pollute every code path.** A prototype whose small-map path had only seen `Integer` keys looked 1.5x faster than the same code in the full map.
 - **The JIT's 325-byte limit** for inlining hot methods matters: `putVal` must stay below it.
 - **Create keys where programs create them: just before the insertion.** Then HashMap's node lies next to its key (same page in 99% of the cases), also after the collector has moved both.
