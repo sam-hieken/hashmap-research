@@ -1,6 +1,7 @@
 package bench;
 
 import java.util.Map;
+import java.util.SplittableRandom;
 import java.util.concurrent.TimeUnit;
 import org.openjdk.jmh.annotations.*;
 
@@ -22,10 +23,18 @@ public class RecordBench {
 
     @SuppressWarnings("unchecked")
     final Map<String, Object>[] records = new Map[1024];
+    final String[] words = new String[4096];
     int at;
 
     @Setup
     public void setup() {
+        SplittableRandom r = new SplittableRandom(42);
+        for (int i = 0; i < words.length; i++) {
+            StringBuilder b = new StringBuilder();
+            for (int n = 2 + r.nextInt(5) + r.nextInt(8); n > 0; n--)
+                b.append((char)('a' + Math.min(r.nextInt(26), r.nextInt(26)))); // some letters are more frequent
+            words[i] = b.toString();
+        }
         Maps.warmUpWithMixedKeys(impl);
         for (int i = 0; i < records.length; i++)
             records[i] = record(i);
@@ -81,6 +90,30 @@ public class RecordBench {
                 s[0]++;
         });
         return s[0];
+    }
+
+    /** The letters of a word and how often they occur, as Collectors.groupingBy(identity(), counting()) does it: a small map with small Integers as keys. */
+    private Map<Object, Object> letters(String word) {
+        Map<Object, Object> m = Maps.create(impl);
+        for (int i = 0; i < word.length(); i++)
+            ((long[])m.computeIfAbsent((int)word.charAt(i), k -> new long[1]))[0]++;
+        m.replaceAll((k, v) -> ((long[])v)[0]);
+        return m;
+    }
+
+    private String word() {
+        return words[at++ & 4095];
+    }
+
+    @Benchmark
+    public Object letterCount() {
+        return letters(word());
+    }
+
+    /** letterCount, and a stream over the entries, as in Renaissance's scrabble. */
+    @Benchmark
+    public long letterStream() {
+        return letters(word()).entrySet().stream().mapToLong(e -> Math.max(0, (long)e.getValue() - ((int)e.getKey() & 1))).sum();
     }
 
     /** All together: build, copy, change the copy, iterate over it, look up. */

@@ -35,10 +35,19 @@ Real programs are somewhere in between.
   without a single wrong guess is hard to beat.
 - Building small maps takes 1.1x-1.2x.
 
+## What a real program added
+
+`scrabble` from Renaissance counts the letters of words in small maps; it spends 21% of its time in HashMap's own code. In `RecordBench` the same steps (`letterCount`, `letterStream`) were faster than with HashMap
+(0.93x and 0.80x), but the program itself was slower on the patched JDK. Two reasons (`results/apps.md`):
+
+- One was an accident of measuring: HashMap needed 1785 MB per iteration, and the collector runs after 1842 MB. Our map needs 7% more in maps with 5 to 8 entries, because the first small table is thrown away.
+- The other was real: `forEach`, `replaceAll` and streams went through one long method for all kinds of table, which the JIT compiler could not inline. A direct way to the short loop for small tables: 1.06x -> 0.99x.
+
 ## Tried and rejected
 
 | Idea | Result |
 |---|---|
 | Work out the order of all cells first, as 13 x 4 bits in a `long`, then only shift | Slower than finding the next cell on demand (iteration 2.42x against 2.10x; raw data not kept). Used in `forEach` and `toArray` |
+| Other first sizes than 4 cells (`first-size.txt`; the next size is 13) | 6 cells: 1.12x instead of 1.20x at 5-6 entries, but 1.07x instead of 1.01x at 1 entry, and 24 bytes more. 4, 8, 13 cells: 1-4 points better at 5-8, 5 worse at 12. Not worth it: most maps are tiny |
 | A tiny `putVal` that only decides between two methods, to save one call | No gain: builds 1.16x instead of 1.11x |
 | The first cell of small tables in `find`, with a comparison of its own | `merge` became too big to be inlined: 1.15x-1.24x with `String` keys, 1-12 entries. Now both kinds of table share one comparison: 1.00x-1.08x |

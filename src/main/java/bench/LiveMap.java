@@ -24,6 +24,7 @@ public class LiveMap {
             churn(a[2], 100_000, 100_000, i * 100_000);
         }
         live = null;
+        found = 0;
         build(a[0], a[2], n);
         System.gc();
         System.gc();
@@ -36,7 +37,7 @@ public class LiveMap {
         phase("values", () -> values(a[2], n, updates));
         System.gc();
         phase("churn", () -> churn(a[2], n, updates / 2, 0));
-        if (live.size() != n || found != updates + 1_000_000)
+        if (live.size() != n || found != updates)
             throw new AssertionError(live.size() + " " + found);
     }
 

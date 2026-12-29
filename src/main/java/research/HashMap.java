@@ -1355,10 +1355,6 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         int[] mt = meta;
         Object[] t = cells;
         int mc = modCount, cap = capacity(), base = next & ~63;
-        if (c == ABSENT && next == 0 && hi == cap && isPacked(mt)) {
-            traversePacked(what, f, order(mt, cap));
-            return;
-        }
         long bits = next < hi ? occupied(mt, base, cap) & (-1L << next) : 0; // buckets still to visit, of the 64 from base on
         for (;;) {
             while (c != ABSENT) {
@@ -1415,12 +1411,13 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
         }
     }
 
-    /** traverse for a whole small table. If a function changes the map, traverse does the rest. */
-    private void traversePacked(int what, Object f, long order) {
-        if (order == 0)
-            return;
+    /** traverse for a whole small table; short, so that the JIT compiler can inline it. If a function changes the map, traverse does the rest. */
+    final void traversePacked(int what, Object f) {
         int[] mt = meta;
         Object[] t = cells;
+        long order = order(mt, capacity());
+        if (order == 0)
+            return;
         int mc = modCount, n = ((int)order & 15) - 1, h, nh = mt[SMALL_HEAD + n];
         Object k, nk = t[n << 1];
         do {
@@ -1467,7 +1464,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
             throw new NullPointerException();
         if (size > 0 && meta != null) {
             int mc = modCount;
-            traverse(what, f, 0, capacity(), 0, ABSENT, null);
+            if (isPacked(meta))
+                traversePacked(what, f);
+            else
+                traverse(what, f, 0, capacity(), 0, ABSENT, null);
             if (modCount != mc)
                 throw new ConcurrentModificationException();
         }
@@ -2318,7 +2318,10 @@ public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneabl
                 cell = ABSENT;
                 node = null;
                 nextKey = nextValue = null;
-                m.traverse(what, action, b, hi, bucket, c, e);
+                if (b == 0 && c == ABSENT && isPacked(m.meta) && hi == m.capacity())
+                    m.traversePacked(what, action);
+                else
+                    m.traverse(what, action, b, hi, bucket, c, e);
                 if (m.modCount != mc)
                     throw new ConcurrentModificationException();
             }
