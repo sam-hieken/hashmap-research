@@ -13,6 +13,9 @@ Real programs are somewhere in between.
 
 ## What was found and fixed
 
+("Now" is commit `71b69f8`. The last change of `find` afterwards, see "What a real program added", took the three lookups from 1.23x to 1.32x [1.26-1.38], and made most other lookups faster.
+The final benchmarks measure all of this again.)
+
 | ns per map | JDK | before (`887ae6d`) | now |
 |---|---:|---:|---:|
 | all together: build, copy, change, iterate, look up | 155.02 | 217.12 **1.36x** [1.34-1.45] | 206.12 **1.32x** [1.27-1.35] |
@@ -41,7 +44,8 @@ Real programs are somewhere in between.
 (0.93x and 0.80x), but the program itself was slower on the patched JDK. Two reasons (`results/apps.md`):
 
 - One was an accident of measuring: HashMap needed 1785 MB per iteration, and the collector runs after 1842 MB. Our map needs 7% more in maps with 5 to 8 entries, because the first small table is thrown away.
-- The other was real: `forEach`, `replaceAll` and streams went through one long method for all kinds of table, which the JIT compiler could not inline. A direct way to the short loop for small tables: 1.06x -> 0.99x.
+- The other was real: `forEach`, `replaceAll` and streams went through one long method for all kinds of table, which the JIT compiler could not inline. A direct way to the short loop for small tables: 1.06x -> 0.99x (three rounds
+  each; two later rounds gave 1.03x, so "about the same as HashMap" is all that is certain).
 
 `mnemonics` builds a map from the 26 letters to the keys of a phone again and again, and looks letters up in it (`alphabetBuild`, `alphabetGet`):
 
