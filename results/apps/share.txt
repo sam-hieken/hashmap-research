@@ -1,0 +1,1 @@
+javac-once 438 6.8 0.5 [HashMap.getNode=13, HashMap.putVal=7, HashMap.hash=4, HashMap.removeNode=2, HashMap.clear=2]
