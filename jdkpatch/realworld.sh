@@ -101,17 +101,29 @@ difftest() {
 suites() {
     O=$R/out/unpatched   # the classes are identical; the same ones run on both
     CP=$(cp_)
-    for i in $U $P; do
-        n=${i##*/}
-        classes=$(cd "$O/guavatests" && find . -name '*Test.class' | sed 's#^\./##; s#\.class$##; s#/#.#g' | sort)
-        (cd "$R/guava/guava-tests" && "$i/bin/java" -Xmx2g --add-exports java.base/sun.security.jca=ALL-UNNAMED \
-            -cp "$O/guavatests:$O/testlib:$O/guava:$CP" org.junit.runner.JUnitCore $classes > "$R/guava-$n.log" 2>&1) || true
-        echo "== guava $n: $(grep -E '^(OK |Tests run:)' "$R/guava-$n.log" | tail -n 1)"
-        (cd "$R/commons-collections" && "$i/bin/java" -Xmx2g -jar "$L/junit-platform-console-standalone-1.11.4.jar" execute \
+    classes=$(cd "$O/guavatests" && find . -name '*Test.class' | sed 's#^\./##; s#\.class$##; s#/#.#g' | sort)
+    guava() { # image
+        cd "$R/guava/guava-tests" && "$1/bin/java" -Xmx2g --add-exports java.base/sun.security.jca=ALL-UNNAMED \
+            -cp "$O/guavatests:$O/testlib:$O/guava:$CP" org.junit.runner.JUnitCore $classes > "$R/guava-${1##*/}.log" 2>&1 || true
+    }
+    coll() { # image
+        cd "$R/commons-collections" && "$1/bin/java" -Xmx2g -jar "$L/junit-platform-console-standalone-1.11.4.jar" execute \
             --disable-banner --details=tree --details-theme=ascii --disable-ansi-colors \
             -cp "$O/colltests:$O/testlib:$O/guava:$O/coll:src/test/resources:$L/commons-lang3-3.20.0.jar:$CP" \
-            --scan-classpath "$O/colltests" > "$R/coll-$n.log" 2>&1) || true
-        echo "== collections $n:"; grep -E 'tests (successful|failed)' "$R/coll-$n.log"
+            --scan-classpath "$O/colltests" > "$R/coll-${1##*/}.log" 2>&1 || true
+    }
+    # three at a time, 2 GB each; the two runs of Commons Collections share a working directory, so they run one after the other
+    (guava "$U") & (guava "$P") & (coll "$U"; coll "$P") &
+    wait
+    for i in $U $P; do
+        n=${i##*/}
+        echo "== guava $n: $(grep -E '^(OK |Tests run:)' "$R/guava-$n.log" | tail -n 1)"
+        echo "== collections $n:"; grep -E 'tests (successful|failed)' "$R/coll-$n.log" || true
+        grep -E '^[0-9]+\) ' "$R/guava-$n.log" | sed 's/^[0-9]*) //; s/@[0-9a-f]*//g' | sort > "$R/guava-$n.fail" || true
+        grep -F '[X]' "$R/coll-$n.log" | sed 's/@[0-9a-f]*//g; s/[0-9.]* ms//' | sort > "$R/coll-$n.fail" || true
+    done
+    for t in guava coll; do
+        diff "$R/$t-image-unpatched.fail" "$R/$t-image.fail" > "$R/$t.diff" && echo "$t: SAME FAILURES ($(wc -l < "$R/$t-image.fail"))" || { echo "$t: DIFFERENT FAILURES"; head -n 20 "$R/$t.diff"; }
     done
 }
 
