@@ -1,0 +1,10 @@
+[
+{"benchmark": "bench.WorkloadBench.graph", "params": {"impl": "JDK"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[43.71, 42.06, 44.28, 43.2, 47.15]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.graph", "params": {"impl": "NEW"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[48.22, 69.74, 66.97, 54.63, 84.95]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.groupBy", "params": {"impl": "JDK"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[75.02, 59.93, 127.5, 123.1, 54.31]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.groupBy", "params": {"impl": "NEW"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[54.96, 55.25, 55.21, 60.97, 92.68]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.records", "params": {"impl": "JDK"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[15.03, 14.82, 14.85, 15.0, 14.78]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.records", "params": {"impl": "NEW"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[17.09, 17.32, 17.33, 17.5, 17.28]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.wordCount", "params": {"impl": "JDK"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[41.79, 44.43, 42.06, 41.42, 40.63]]}, "alloc": null},
+{"benchmark": "bench.WorkloadBench.wordCount", "params": {"impl": "NEW"}, "jvmArgs": ["-Xms3g", "-Xmx3g", "-XX:+AlwaysPreTouch"], "vmVersion": "25.0.5.1+2-1-24.04.1-Ubuntu", "primaryMetric": {"rawData": [[40.63, 42.96, 41.71, 43.26, 43.42]]}, "alloc": null}
+]
