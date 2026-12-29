@@ -1,5 +1,7 @@
 # Interim measurements, second session (2026-12-28)
 
+> **Superseded** by `lookups.md` and `builds.md` (third session). In particular, "hits at parity" was explained and changed there.
+
 Short runs used to make design decisions, not final results. Ratio to `java.util.HashMap`'s time, lower is better. [lowest-highest round].
 
 ## 0. The current version (commit `81fed75`), first quick look
