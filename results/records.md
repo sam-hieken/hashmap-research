@@ -23,7 +23,7 @@ Real programs are somewhere in between.
 | iterate over the entries | 22.05 | 51.10 **2.32x** [2.32-2.35] | 44.33 **2.03x** [1.95-2.05] |
 | replace a value | 7.26 | 6.11 **0.87x** [0.79-0.88] | 7.42 **1.05x** [0.94-1.06] |
 
-- **Lookups:** the search in small tables was a method of its own. In a program that also uses large maps the JIT compiler considered it rare and did not inline it. Now `find` checks the first cell of both kinds of
+- **Lookups:** the search in small tables was a method of its own. In a program that also uses large maps the JIT compiler considered it rare and did not inline it. Now `find` handles both kinds of
   table itself. That helps with other keys as well: misses in maps up to 12 entries went from about 0.95x to about 0.85x.
 - **Iteration:** the iterator asked for every mapping: which bucket is next, which cell is its first, what is the hash, is there a next cell. Now it reads the buckets of a small table one after the other from a 64-bit
   number. Maps with different keys: 0.56x/0.61x/0.92x -> 0.43x/0.51x/0.81x at 1/4/12 entries (`String` keys); `forEach` 1.09x -> 0.71x at 12.
@@ -42,6 +42,15 @@ Real programs are somewhere in between.
 
 - One was an accident of measuring: HashMap needed 1785 MB per iteration, and the collector runs after 1842 MB. Our map needs 7% more in maps with 5 to 8 entries, because the first small table is thrown away.
 - The other was real: `forEach`, `replaceAll` and streams went through one long method for all kinds of table, which the JIT compiler could not inline. A direct way to the short loop for small tables: 1.06x -> 0.99x.
+
+`mnemonics` builds a map from the 26 letters to the keys of a phone again and again, and looks letters up in it (`alphabetBuild`, `alphabetGet`):
+
+- Lookups in one and the same map: 2.05x -> 1.62x. HashMap's table is loaded once, before the loop; ours was loaded for every lookup, because of a rarely executed call in the same loop. `find` now first looks for the
+  hash, without any call, and then compares the key once. That also helped `merge` with `String` keys (1.10x -> 1.01x) and hits with `String` keys (1-4 points).
+- Building the 26 letters: 1.9x. Not solved. The table grows from 13 to 32 to 64 buckets, and every time two references per mapping are moved; HashMap relinks its nodes. With different keys in every map, the same size takes
+  1.02x-1.18x.
+- Looking for a remedy we found one for large tables: copying whole blocks of cells to both possible places and clearing the wrong ones. 100,000 to 1,000,000 entries under G1: 0.98x/1.22x/1.65x/1.91x -> 0.87x/1.14x/1.55x/1.91x
+  (`Integer`), 0.89x/0.91x/0.96x/1.01x -> 0.86x/0.84x/0.90x/0.94x (`String`), see `blockcopy-final.txt`. Below 10,000 entries it does not help.
 
 ## Tried and rejected
 

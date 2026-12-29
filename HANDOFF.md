@@ -106,12 +106,17 @@ If the network refuses a host, the owner has allowed full network access before 
 | Command | What it does | Time |
 |---|---|---|
 | `bench/build.sh` | Compiles everything into `target/fast` (deletes it first: do not run it while something uses it) | 10 s |
-| `bench/fuzz.sh [seeds] [steps] [first seed]` | Random differential test, 4 processes | 150 x 2000: 10 s |
+| `bench/fuzz.sh [seeds] [steps] [first seed]` | Random differential test, 4 processes, two of them with a lowered limit for "big" tables | 150 x 2000: 15 s |
 | `bench/contract.sh [part ...]` | Contract test, and the same with a tiny `MAX_CELLS` | 1-2 min |
 | `bench/mutate.py [bug ...]` | Plants bugs and checks that the fuzzer notices. After changes to HashMap.java, "ANCHOR" means: adapt the replacement | 1-2 min |
 | `bench/footprint.sh` | Memory per map with JOL | 30 s |
 | `bench/ab.sh <name> <rounds> <jmh args>`, `bench/ab.py [--per-n] files` | Benchmarks that alternate the implementations, and their table. Env: `T` iteration time, `HEAP`, `JVM` extra options | about 5 s per combination |
 | `bench/variant.sh <name> <HashMap.java or commit>` | Compiles another version of the map for the benchmarks, as `-p impl=JDK,NEW,<name>`: old and new versions side by side in the same rounds. Survives `build.sh` | 5 s |
+| `bench/pivot.py [--low] files` | Small table with ratios only, from the files of `ab.sh` or `gc.sh` | |
+| `bench/gc.sh ...` | Builds including the garbage collector, total time instead of medians | see there |
+| `bench/live.py run/table ...` | What a large live map costs the collector: marking, pauses | 1 min per combination |
+| `bench/apps.py share/run/table ...` | Whole programs on the patched and the unpatched JDK: share of HashMap, time. Needs `bench/setup-tools.sh renaissance` and `jdkpatch/realworld.sh compare` | 1 min per program and JDK |
+| `bench/final-all.sh` | All final benchmarks, `results/final/`; can be interrupted and called again | 3 h |
 | `bench/prof.sh <file> <jmh args>`, `bench/hotlines.py <file>` | Hot machine code, summed by source line | 30 s |
 
 Rules:
