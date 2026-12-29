@@ -3,7 +3,7 @@
 #   jdkpatch/realworld.sh compare   javac and javadoc output of real projects must be byte-identical (about 5 min)
 #   jdkpatch/realworld.sh testlib   Guava testlib's suites for java.util's collections (about 1 min)
 #   jdkpatch/realworld.sh diff      random operations and serialization on the four classes, outputs must be equal
-#   jdkpatch/realworld.sh suites    Guava's and Commons Collections' own tests (long; give the machine to it)
+#   jdkpatch/realworld.sh suites    Guava's and Commons Collections' own tests (about 12 min, 7 GB of memory)
 # compare comes first: the others use its downloads and class files. Needs git, curl.
 set -eu
 unset JAVA_TOOL_OPTIONS _JAVA_OPTIONS

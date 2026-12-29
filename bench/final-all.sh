@@ -6,7 +6,6 @@ for r in 1 2 3 4 5; do
   for p in $parts; do echo "$(date +%T) round $r $p"; bench/final.sh "$p" $r $r || echo "FAILED: round $r $p"; done
   git add results/final && git commit -q -m "Final benchmarks: raw data of round $r
 
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01BPWrfio1atZVULrdHecU1X" -- results/final && git push -q origin main
+$(git log -1 --format='%(trailers:only)')" -- results/final && git push -q origin main   # with the trailers of the last commit
 done
 echo "$(date +%T) done"

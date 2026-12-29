@@ -40,15 +40,16 @@ Needs JDK 25 with jmods (tested: Ubuntu's 25.0.5.1) and python3; the test script
 
 ## Results
 
-All numbers below are for `src/main/java/research/HashMap.java` as of **commit 225b21b** (unchanged at 61baa2b, where they were run;
-Integer-only maps compare keys without loading them, marked by a negative `loadFactor` field). "Unpatched" is `image-unpatched`.
+All numbers below are for `src/main/java/research/HashMap.java` as of **commit 71322df**, the current one. "Unpatched" is `image-unpatched`.
 
 | Test group | patched pass / fail | unpatched pass / fail |
 |---|---|---|
 | jtreg `test/jdk/java/util` (includes concurrent, tck, stream, jar, zip ...); 1 skipped on each | 944 / 10 | 945 / 9 |
 | adapted `WhiteBoxResizeTest` (`tests/`), 615 cases | 615 / 0 | not applicable |
-| jtreg `java/io/Serializable`, `java/beans/XMLEncoder`, `java/lang/invoke`; 4 excluded on each | 481 / 2 | 481 / 2 |
+| jtreg `java/io/Serializable`, `java/beans/XMLEncoder`, `java/lang/invoke`; 4 excluded on each | 480 / 3 | the same 3 |
 | Guava testlib suites for java.util maps, sets, lists, queues (369,714 cases) | 22 failures | the same 22 |
+| Guava's own test suite, 864,960 cases (`realworld.sh suites`) | 725 failures | the same 725 |
+| Commons Collections' own tests, 12,454 (`realworld.sh suites`) | 303 failures | the same 303 |
 | `tests/Diff.java`: 1500 random programs on the four classes, incl. serialized bytes and reading each other's streams | identical | (reference) |
 | javac: class files of this repo's `src`, commons-lang, commons-collections (main, tests), Guava (main, testlib, tests), 7,269 classes | byte-identical | (reference) |
 | javadoc of Guava, 4,519 files | byte-identical | (reference) |
@@ -63,6 +64,8 @@ The differences and failures:
 - The other 9 jtreg failures fail identically on both: Currency (2), Locale/LSRDataTest, TimeZone (2), jar/mrjar (2), regex (2).
   Extra group: one test needs a display, one needs a test library that is not checked out.
   Their causes were not investigated beyond that (they look environmental, since they happen without the change).
+- The failures of the two library suites come from running them outside their projects' own builds, as far as they were looked at: abstract test classes that cannot be instantiated (406 of Guava's 725), missing test data, a missing
+  JUnit extension (183 of the 303). What counts is that both JDKs fail in exactly the same tests.
 - Guava testlib's 22 failures are in other JDK classes' suites as well (e.g. Hashtable, ConcurrentHashMap) and have the same names
   on both.
 
@@ -76,17 +79,13 @@ reflection once: of `HashMap`'s public methods only `size`, `isEmpty` and `clone
 
 | What | How |
 |---|---|
-| Guava's own test suite (`guava-tests`) on both | `jdkpatch/realworld.sh compare && jdkpatch/realworld.sh suites` |
-| Commons Collections' own tests on both | same command |
 | jtreg outside the groups above (`langtools`, `hotspot`, other `jdk` directories) | `jdkpatch/test.sh <dirs>`; add them to the sparse checkout in `$work/jdk` first |
 | jtreg with JIT or GC stress options (`-Xcomp`, `-Xint`, ZGC ...) | add `-vmoption:...` to the jtreg line in `test.sh` |
 | `test/jdk/ProblemList.txt` entries and manual tests (excluded on purpose) | |
 | 32-bit, non-compressed oops, very large maps (`-Xmx` beyond the tests' own) | |
 | Benchmarks of any kind | use the pair above |
 
-About `suites`: an earlier attempt on the older version was killed for lack of memory (other work was running), and Commons
-Collections showed some 300 failures on the **stock** JDK with this launcher setup, so expect to have to fix the setup and to judge
-only by the difference between the two images. It takes well over 15 minutes per image.
+`suites` runs three JVMs with 2 GB each side by side, takes 12 minutes and compares the failures itself.
 
 ## Reproducing the tests
 
@@ -95,10 +94,10 @@ only by the difference between the two images. It takes well over 15 minutes per
     jdkpatch/realworld.sh compare     # clones commons-lang 3.20.0, commons-collections 4.5.0, Guava v33.5.0; jars from Maven
     jdkpatch/realworld.sh testlib     # after compare
     jdkpatch/realworld.sh diff
+    jdkpatch/realworld.sh suites      # after compare
 
 Downloads and results go to `target/jdkpatch/work/` (set `JDKPATCH_WORK` to keep them elsewhere). The test list is in `test.sh`;
 results are in `work/JTreport/<group>-<patched|unpatched>/text/summary.txt`.
-`test.sh` (without arguments and with directories) and `realworld.sh compare|testlib|diff` were run end to end as committed;
-`realworld.sh suites` was not.
+`test.sh` (without arguments and with directories) and all parts of `realworld.sh` were run end to end as committed.
 
 Files derived from OpenJDK (the generated sources, `tests/WhiteBoxResizeTest.java`) keep its GPLv2 + Classpath exception header.

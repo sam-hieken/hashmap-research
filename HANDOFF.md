@@ -42,10 +42,10 @@ The honest summary so far, time relative to `java.util.HashMap`, lower is better
 | Design (`docs/design/03-overflow-cells.md`) | Current; also has the lessons from measuring. 01 and 02 are superseded, but 01's contract checklist still applies |
 | Code (`src/main/java/research/HashMap.java`) | Complete. Its class comment explains the layout: read it before anything else in the code |
 | Fuzzer, contract test, planted bugs | On `71322df`: pass; 1,109,471 scenarios with 0 mismatches; 43 of 43 planted bugs caught |
-| Whole JVM on the new map (`jdkpatch/`) | Section 4 |
+| Whole JVM on the new map (`jdkpatch/`) | Done: behaves like the stock JDK in all test suites that were run, section 4 |
 | Final benchmarks | **To be repeated.** All five rounds were done for the version before (`887ae6d`): `results/final-previous-version.md`. They led to the improvements of `results/records.md`, so they are outdated |
 | Applications | One or two rounds: `results/apps.md` |
-| Garbage collector with a large live map | `bench/live.py` is written and tested with small maps only; **never run at full size** |
+| Garbage collector with a large live map | `bench/live.py` works; one trial run at full size (`results/live/trial.txt`): collecting the whole heap with a map of 10 million `Integer`s takes 0.77x (G1) and 0.62x (ZGC). **To be measured properly** |
 | README conclusions | Only the status paragraph is current |
 
 The owner has been told all of this in chat, including the weak points.
@@ -79,9 +79,19 @@ Each would mean repeating every check and all final benchmarks.
 `jdkpatch/build.sh` (15 s) builds two complete JDKs, `target/jdkpatch/image` (new map; `LinkedHashMap` carries its own copy of the old node table) and `target/jdkpatch/image-unpatched` (stock). `target/` is not in git:
 rebuild on a fresh machine. `jdkpatch/README.md` has the details, the results and the list of what was not run.
 
-Results for the current map (`71322df`): `test.sh` on `java/util/HashMap`, `LinkedHashMap`, `HashSet` and `Map`: 28 pass / 1 fail, stock 29 / 0; the failure is `WhiteBoxResizeTest`, which reads the private field `HashMap.table` (an adapted
-copy passes). `realworld.sh diff` (random programs, serialization in both directions): identical. **The complete `test.sh`, `realworld.sh compare`, `testlib` and `suites` were still running on this version when this was written;**
-on the version before the last three changes `test.sh` had 944 pass / 10 fail against 945 / 9 on the stock JDK.
+**All of these were run on the current map (`71322df`), and it behaves like the stock JDK in every one:**
+
+| | new map | stock |
+|---|---|---|
+| OpenJDK's `java/util` tests | 944 pass / 10 fail | 945 / 9, the same 9 |
+| OpenJDK's serialization, XMLEncoder, `java/lang/invoke` tests | 480 / 3 | the same 3 |
+| Guava's collection test cases (369,714) and own test suite (864,960) | 22 and 725 failures | the same ones |
+| Commons Collections' own tests (12,454) | 303 failures | the same ones |
+| `javac` and `javadoc` output of real projects (7,269 class files, 4,519 pages) | byte-identical | |
+| Random programs, serialization in both directions | identical | |
+
+The one extra failure is `WhiteBoxResizeTest`, which reads the private field `HashMap.table`; an adapted copy passes. The failures of the library suites come from running them outside their own builds. Not run: `-Xcomp`, ZGC and
+other stress options, `langtools` and `hotspot` tests.
 
 ## 5. Next steps, in this order
 
@@ -91,13 +101,15 @@ Set up first (about 10 minutes, mostly downloads):
     jdkpatch/build.sh; jdkpatch/realworld.sh compare       # the latter fetches the sources that the javac benchmark compiles
     bench/fuzz.sh && bench/contract.sh                     # is everything in order?
 
-1. **Final benchmarks:** `bench/final-all.sh`, about 3 hours, nothing else may run on the machine. It commits and pushes after every round. If a time limit stops it, call it again: what is done is skipped. Then write `results/final.md`:
+1. **Final benchmarks:** `bench/final-all.sh`, about 3 hours, nothing else may run on the machine. It commits and pushes after every round. If a time limit stops it, call it again: what is done is skipped. All rounds must come from the same machine: if the
+   container is replaced in between, start over with an empty `results/final/`. Its commits copy the trailers of the last commit, so make one of your own first. Then write `results/final.md`:
    small tables with `bench/pivot.py --low results/final/lookups.r?.json` (without `--low` for everything that allocates: `mergeExisting`, `removeAndPut`, `bulk`, `workloads`), `bench/pivot.py results/final/builds.r?.txt` and so on, as in
    `results/final-previous-version.md`; compare with that file, a clearly worse number is a regression. Then point the links in `docs/ideas.md` and design 03 to `final.md`.
-2. **Garbage collector cost of a large live map:** `bench/live.py run results/live/r1.txt 1 "JDK NEW" "INT STRING" "G1 G1mark Parallel Serial Z"` (make the directory first; try one combination before; 10 million entries, 20 million
-   updates, heap 5 GB, guess: 20 minutes per round), at least three rounds, then `bench/live.py table "JDK NEW" results/live/*.txt`. Write `results/live.md`. It also answers what JMH cannot: modifying maps of 10 million entries.
+2. **Garbage collector cost of a large live map:** `bench/live.py run results/live/r1.txt 1 "JDK NEW" "INT STRING" "G1 G1mark Parallel Serial Z" 10000000 60000000` (entries, updates; about 25 minutes per round), at least three rounds,
+   then `bench/live.py table "JDK NEW" results/live/r?.txt`. The trial run used 20 million updates: only 2-5 pauses, too few. It had one bad number, replacing values under G1 (1.53x); see whether that stays.
+   Write `results/live.md`. It also answers what JMH cannot: modifying maps of 10 million entries.
 3. **Applications:** the commands at the end of `results/apps.md` (at least four rounds), then update that file.
-4. **`jdkpatch` leftovers:** see section 4. Optional: tests with `-Xcomp` and ZGC, `langtools`, `hotspot`.
+4. **More tests of the patched JDK,** optional: `-Xcomp` and ZGC, `langtools`, `hotspot` (`jdkpatch/README.md`, "Not run").
 5. **README with conclusions:** what is better, what is worse, by how much, for whom; for every idea who tried it and why it is not standard (`docs/ideas.md` has it all, summarize and link); why the JDK might still say no: small gain in
    whole programs, builds of small and look-alike maps slower, `Entry` identity, memory with compact headers, G1's humongous arrays in JDK 25, `LinkedHashMap` needs its own table, a new way for racy programs to fail (design 03, "Races"),
    risk. Plain language, small tables, every number linked to a results file. Say clearly that whole programs hardly change.
