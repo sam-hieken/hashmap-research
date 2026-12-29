@@ -1,6 +1,6 @@
 #!/bin/sh
 # Real work on the patched and the unpatched image, after jdkpatch/build.sh:
-#   jdkpatch/realworld.sh compare   javac and javadoc output of real projects must be byte-identical (about 5 min)
+#   jdkpatch/realworld.sh compare   javac and javadoc output of real projects must be byte-identical (about 2 min)
 #   jdkpatch/realworld.sh testlib   Guava testlib's suites for java.util's collections (about 1 min)
 #   jdkpatch/realworld.sh diff      random operations and serialization on the four classes, outputs must be equal
 #   jdkpatch/realworld.sh suites    Guava's and Commons Collections' own tests (about 12 min, 7 GB of memory)
@@ -16,9 +16,10 @@ U=$root/target/jdkpatch/image-unpatched
 mkdir -p "$L" "$R/out" "$R/doc"
 
 fetch() {
-    [ -d "$R/commons-lang" ] || git clone -q --depth 1 --branch rel/commons-lang-3.20.0 https://github.com/apache/commons-lang "$R/commons-lang"
-    [ -d "$R/commons-collections" ] || git clone -q --depth 1 --branch rel/commons-collections-4.5.0 https://github.com/apache/commons-collections "$R/commons-collections"
-    [ -d "$R/guava" ] || git clone -q --depth 1 --branch v33.5.0 https://github.com/google/guava "$R/guava"
+    clone() { [ -d "$R/$1" ] || git clone -q --depth 1 --branch "$2" "$3" "$R/$1"; }
+    clone commons-lang rel/commons-lang-3.20.0 https://github.com/apache/commons-lang & p1=$!
+    clone commons-collections rel/commons-collections-4.5.0 https://github.com/apache/commons-collections & p2=$!
+    clone guava v33.5.0 https://github.com/google/guava & p3=$!
     for u in org/jspecify/jspecify/1.0.0 com/google/guava/failureaccess/1.0.3 com/google/errorprone/error_prone_annotations/2.41.0 \
         com/google/j2objc/j2objc-annotations/3.1 org/junit/platform/junit-platform-console-standalone/1.11.4 junit/junit/4.13.2 \
         org/hamcrest/hamcrest-core/1.3 org/easymock/easymock/5.6.0 org/objenesis/objenesis/3.4 org/apache/commons/commons-lang3/3.20.0 \
@@ -29,6 +30,7 @@ fetch() {
         # Google's mirror of Maven Central: Central itself answered 429 when this was written.
         [ -f "$L/$a-$v.jar" ] || curl -sSfL -o "$L/$a-$v.jar" "https://maven-central.storage-download.googleapis.com/maven2/$u/$a-$v.jar"
     done
+    wait $p1; wait $p2; wait $p3
 }
 cp_() { ls "$L"/*.jar | grep -v commons-lang3 | tr '\n' :; }
 
@@ -36,8 +38,9 @@ compare() {
     fetch
     CP=$(cp_)
     rm -rf "$R/repo"; mkdir "$R/repo"; cp -r "$root/src" "$R/repo/"
-    for n in unpatched patched; do
-        J=$U; [ $n = patched ] && J=$P
+    both() { "$1" unpatched & p1=$!; "$1" patched & p2=$!; wait $p1; wait $p2; } # the two images do not need each other
+    classes() {
+        n=$1 J=$U; [ $n = patched ] && J=$P
         O=$R/out/$n; rm -rf "$O"; mkdir -p "$O"
         comp() { # name classpath [javac option and value] directory
             p=$1 cp=$2; shift 2; extra=
@@ -54,15 +57,17 @@ compare() {
         comp testlib "$CP:$O/guava" "$R/guava/guava-testlib/src"
         comp guavatests "$CP:$O/guava:$O/testlib" --add-exports java.base/sun.security.jca=ALL-UNNAMED "$R/guava/guava-tests/test"
         comp colltests "$CP:$O/coll:$O/testlib:$O/guava:$L/commons-lang3-3.20.0.jar" --release 8 "$R/commons-collections/src/test/java"
-    done
+    }
+    both classes
     diff -r -q -x '*.log' -x '*.files' "$R/out/unpatched" "$R/out/patched" && echo CLASS FILES IDENTICAL
-    for n in unpatched patched; do
-        J=$U; [ $n = patched ] && J=$P
+    doc() {
+        n=$1 J=$U; [ $n = patched ] && J=$P
         rm -rf "$R/doc/$n"
         "$J/bin/javadoc" -J-Xmx3g -quiet -notimestamp -Xdoclint:none -private -linksource -use -d "$R/doc/$n" \
             -cp "$CP:$R/out/unpatched/guava" -encoding utf8 @"$R/out/unpatched/guava.files" > "$R/doc/$n.log" 2>&1
         echo "javadoc $n: $(find "$R/doc/$n" -type f | wc -l) files"
-    done
+    }
+    both doc
     diff -r -q "$R/doc/unpatched" "$R/doc/patched" && echo JAVADOC IDENTICAL
 }
 
