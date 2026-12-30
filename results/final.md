@@ -212,9 +212,9 @@ A `HashSet` is a `HashMap` inside, with its elements as keys and always the same
 
 | `HashSet` | corresponds to | time |
 |---|---|---|
-| `contains`, element is there | getHit | `Integer` 0.6-0.8, `String` 0.7-1.1 |
+| `contains`, element is there | getHit | `Integer` 0.6-0.8, `String` 0.7-1.1 (a million: 1.17, uncertain) |
 | `contains`, element is missing | getMiss | 0.8 up to 12 elements, 0.4-0.65 above |
-| `for (E e : set)` | iterateKeys | 0.4-0.75 |
+| `for (E e : set)` | iterateKeys | 0.4-0.8 |
 | filling a new set, also `new HashSet<>(collection)` | building | 5 to 100 elements: 1.1-1.3; more: 0.7-1.3 |
 | `clone` | copy | 0.55-0.9, a million `Integer`s 2.7 |
 
