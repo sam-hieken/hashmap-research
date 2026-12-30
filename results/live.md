@@ -1,0 +1,56 @@
+# What a large live map costs the garbage collector
+
+Most benchmarks throw their maps away. Programs often have the opposite: one big map that stays. The collector must then look at every object of it again and again, and HashMap has one node per mapping, our map only two
+arrays. Also, this is the only measurement of *modifying* maps of 10 million entries; JMH cannot do it, because the result depends on how often the collector runs (see `results/final-previous-version.md`).
+
+`bench/live.py` with `bench.LiveMap`: a map with 10 million entries in a heap of 5 GB, JDK 25, 4 vCPUs of a shared host. Median of three rounds, ratio to `java.util.HashMap` [lowest-highest round], lower is better;
+"~": the rounds disagree whether it is above or below 1. The order of the two maps was reversed in the second round. Raw data: `results/live/r1.txt` to `r3.txt`.
+
+## Collecting the whole heap
+
+Time of one collection of the whole heap (five per round, after two that are not counted). Except for ZGC and "concurrent marking", the program stands still during that time.
+
+| collector, keys | time | HashMap / new, ms | memory in use, MB |
+|---|---:|---:|---:|
+| G1, `Integer` | **0.65** [0.62-0.66] | 485 / 313 | 681 / 556 |
+| G1, `String` | ~**0.91** [0.65-1.02] | 534 / 491 | 1,063 / 938 |
+| G1, concurrent marking, `Integer` | **0.75** [0.70-0.76] | 1,403 / 1,043 | 699 / 579 |
+| G1, concurrent marking, `String` | **0.80** [0.77-0.80] | 1,875 / 1,461 | 1,083 / 965 |
+| Parallel, `Integer` | **0.60** [0.52-0.76] | 931 / 602 | 700 / 571 |
+| Parallel, `String` | ~**0.95** [0.81-1.04] | 807 / 681 | 1,082 / 952 |
+| Serial, `Integer` | **0.58** [0.52-0.73] | 2,031 / 1,181 | 702 / 572 |
+| Serial, `String` | **0.68** [0.63-0.69] | 1,514 / 1,069 | 1,083 / 954 |
+| ZGC, `Integer` | **0.74** [0.64-0.80] | 4,495 / 3,494 | 822 / 714 |
+| ZGC, `String` | **0.91** [0.83-0.98] | 4,884 / 4,392 | 1,282 / 1,174 |
+
+**With `Integer` keys 0.6-0.75 of the time with every collector. With `String` keys 0.7-0.95**, not certain for G1 and Parallel: there the collector has more left to do that no map can save, two objects per key.
+
+## Modifying the map
+
+"Replace values": 60 million times, a random mapping gets a new value. "Remove and add": 30 million times, a mapping goes and one with a new key comes.
+
+| | time | HashMap / new, s | CPU time | pauses, number | pauses in total, ms |
+|---|---:|---:|---:|---:|---:|
+| replace values, G1, `Integer` | **0.90** [0.74-0.98] | 15.5 / 13.6 | **0.57** [0.40-0.58] | 8 / 5 | 1,396 / 691 |
+| replace values, G1, `String` | ~**0.94** [0.89-1.05] | 33.8 / 33.7 | **0.65** [0.61-0.69] | 16 / 6 | 3,030 / 1,003 |
+| replace values, Parallel, `Integer` | **0.72** [0.61-0.81] | 10.8 / 8.8 | **0.72** [0.65-0.84] | 2 / 2 | 1,256 / 810 |
+| replace values, Parallel, `String` | ~**1.03** [0.98-1.12] | 29.4 / 32.4 | ~**1.00** [0.94-1.10] | 4 / 4 | 1,799 / 1,466 |
+| replace values, Serial, `Integer` | **0.61** [0.56-0.70] | 12.8 / 8.6 | **0.61** [0.56-0.70] | 2 / 2 | 4,204 / 2,364 |
+| replace values, Serial, `String` | **0.70** [0.68-0.74] | 62.9 / 44.0 | **0.70** [0.68-0.74] | 4 / 4 | 6,753 / 3,796 |
+| replace values, ZGC, `Integer` | **0.56** [0.52-0.64] | 27.4 / 14.7 | **0.50** [0.47-0.60] | 25 / 14 | below 0.1 each |
+| replace values, ZGC, `String` | **0.91** [0.87-0.96] | 51.5 / 45.5 | **0.83** [0.82-0.91] | 53 / 53 | below 0.1 each |
+| remove and add, G1, `Integer` | **0.81** [0.75-0.84] | 9.7 / 8.1 | **0.76** [0.74-0.78] | 8 / 3 | 2,754 / 1,117 |
+| remove and add, G1, `String` | **1.30** [1.29-1.63] | 6.0 / 7.7 | **0.80** [0.75-1.00] | 11 / 5 | 2,638 / 1,702 |
+| remove and add, Parallel, `Integer` | ~**0.93** [0.61-1.04] | 7.1 / 7.4 | **0.83** [0.58-0.90] | 2 / 2 | 2,456 / 1,401 |
+| remove and add, Parallel, `String` | ~**1.07** [0.88-1.14] | 7.3 / 7.8 | **0.72** [0.63-0.77] | 6 / 4 | 4,105 / 2,092 |
+| remove and add, Serial, `Integer` | **0.72** [0.71-0.76] | 10.6 / 7.5 | **0.72** [0.71-0.76] | 2 / 2 | 7,670 / 3,456 |
+| remove and add, Serial, `String` | ~**0.88** [0.81-1.08] | 10.5 / 9.1 | ~**0.89** [0.81-1.08] | 4 / 3 | 8,648 / 4,225 |
+| remove and add, ZGC, `Integer` | ~**1.12** [0.60-1.62] | 13.5 / 16.1 | ~**1.20** [0.55-1.60] | 11 / 15 | below 0.1 each |
+| remove and add, ZGC, `String` | **0.54** [0.48-0.55] | 19.9 / 10.9 | **0.54** [0.49-0.54] | 6 / 3 | below 0.1 each |
+
+- **The pauses get shorter or fewer with all collectors that have pauses worth mentioning** (G1, Parallel, Serial): in total 0.3 to 0.8 of HashMap's.
+- **The time as a whole is mostly shorter or equal**, best with Serial and with ZGC.
+- **One real loss: removing and adding `String` keys under G1, 1.29 to 1.63 in all three rounds**, although it needs less CPU time and has fewer and shorter pauses. So the thread that modifies the map itself is slower. A possible
+  reason is the one known from `results/builds.md`: storing a new key into an old array is expensive under G1 of JDK 25, and HashMap stores it into a new node instead. But that does not explain why `Integer` keys gain in the same test.
+- "Remove and add" with ZGC and `Integer` keys varies from 0.60 to 1.62; nothing can be concluded from it.
+- The trial run (`trial.txt`, 20 million updates) had 1.53 for replacing the values of `Integer` keys under G1. That did not stay: 0.90 [0.74-0.98].
