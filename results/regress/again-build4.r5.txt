@@ -1,0 +1,4 @@
+JDK 4 INT new 13.91 0.06 8
+prev 4 INT new 14.98 0.05 6
+mid 4 INT new 15.09 0.05 6
+NEW 4 INT new 15.47 0.06 6
