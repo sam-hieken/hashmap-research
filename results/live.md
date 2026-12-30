@@ -50,7 +50,22 @@ Time of one collection of the whole heap (five per round, after two that are not
 
 - **The pauses get shorter or fewer with all collectors that have pauses worth mentioning** (G1, Parallel, Serial): in total 0.3 to 0.8 of HashMap's.
 - **The time as a whole is mostly shorter or equal**, best with Serial and with ZGC.
-- **One real loss: removing and adding `String` keys under G1, 1.29 to 1.63 in all three rounds**, although it needs less CPU time and has fewer and shorter pauses. So the thread that modifies the map itself is slower. A possible
-  reason is the one known from `results/builds.md`: storing a new key into an old array is expensive under G1 of JDK 25, and HashMap stores it into a new node instead. But that does not explain why `Integer` keys gain in the same test.
+- **One real loss: removing and adding `String` keys under G1, 1.29 to 1.63 in all three rounds**, although it needs less CPU time and has fewer and shorter pauses. The thread that modifies the map is slower, and not only under G1:
+  without the pauses, the new map needs 1.4 to 3.8 times as long with G1, Parallel and Serial. With Parallel and Serial, the shorter pauses make up for most of it.
 - "Remove and add" with ZGC and `Integer` keys varies from 0.60 to 1.62; nothing can be concluded from it.
 - The trial run (`trial.txt`, 20 million updates) had 1.53 for replacing the values of `Integer` keys under G1. That did not stay: 0.90 [0.74-0.98].
+
+## The same with G1 of JDK 27
+
+Newer JDKs store references into big arrays more cheaply (`results/builds.md`). Three rounds, raw data: `results/live/jdk27-r1.txt` to `jdk27-r3.txt`.
+
+| | time | HashMap / new | CPU time | pauses, number | pauses in total, ms |
+|---|---:|---:|---:|---:|---:|
+| whole heap, `Integer` | **0.56** [0.55-0.66] | 639 / 375 ms | | | |
+| whole heap, `String` | ~**0.99** [0.82-1.02] | 582 / 536 ms | | | |
+| replace values, `Integer` | **0.79** [0.63-0.81] | 13.4 / 9.4 s | **0.72** [0.60-0.75] | 8 / 7 | 1,855 / 1,117 |
+| replace values, `String` | ~**0.99** [0.94-1.06] | 34.3 / 34.0 s | **0.82** [0.74-0.87] | 16 / 9 | 3,265 / 1,518 |
+| remove and add, `Integer` | **0.82** [0.81-0.84] | 10.7 / 8.8 s | **0.64** [0.61-0.64] | 9 / 5 | 3,624 / 1,816 |
+| remove and add, `String` | **1.25** [1.21-1.55] | 6.1 / 9.1 s | **0.87** [0.82-1.00] | 10 / 6 | 2,952 / 2,200 |
+
+**The same picture as with JDK 25.** In particular the loss with `String` keys stays, so the expensive stores of JDK 25's G1 are not its cause.
