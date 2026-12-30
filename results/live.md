@@ -3,6 +3,12 @@
 Most benchmarks throw their maps away. Programs often have the opposite: one big map that stays. The collector must then look at every object of it again and again, and HashMap has one node per mapping, our map only two
 arrays. Also, this is the only measurement of *modifying* maps of 10 million entries; JMH cannot do it, because the result depends on how often the collector runs (see `results/final-previous-version.md`).
 
+**In short:**
+
+- Collecting the whole heap takes 0.6-0.75 of the time with `Integer` keys, 0.7-0.95 with `String` keys. While the map is modified, the pauses add up to 0.3-0.8 of HashMap's.
+- Modifying the map as a whole takes about as long or less in most cases.
+- Two losses: removing and adding `String` keys that are numbered names (1.1-1.3, in the long run up to 2), and the first 5 million changes to a map with `Integer` keys under G1 of JDK 25 (2.5).
+
 `bench/live.py` with `bench.LiveMap`: a map with 10 million entries in a heap of 5 GB, JDK 25, 4 vCPUs of a shared host. Median of three rounds, ratio to `java.util.HashMap` [lowest-highest round], lower is better;
 "~": the rounds disagree whether it is above or below 1. The order of the two maps was reversed in the second round. Raw data: `results/live/r1.txt` to `r3.txt`.
 
@@ -51,7 +57,7 @@ Time of one collection of the whole heap (five per round, after two that are not
 - **The pauses get shorter or fewer with all collectors that have pauses worth mentioning** (G1, Parallel, Serial): in total 0.3 to 0.8 of HashMap's.
 - **The time as a whole is mostly shorter or equal**, best with Serial and with ZGC.
 - **One real loss: removing and adding `String` keys under G1, 1.29 to 1.63 in all three rounds**, although it needs less CPU time and has fewer and shorter pauses. The thread that modifies the map is slower, and not only under G1:
-  without the pauses, the new map needs 1.4 to 3.8 times as long with G1, Parallel and Serial. With Parallel and Serial, the shorter pauses make up for most of it.
+  without the pauses, the new map needs 1.4 to 3.8 times as long with G1, Parallel and Serial. With Parallel and Serial, the shorter pauses make up for most of it. It depends on what the keys look like, see below.
 - "Remove and add" with ZGC and `Integer` keys varies from 0.60 to 1.62; nothing can be concluded from it.
 - The trial run (`trial.txt`, 20 million updates) had 1.53 for replacing the values of `Integer` keys under G1. That did not stay: 0.90 [0.74-0.98].
 
@@ -69,3 +75,35 @@ Newer JDKs store references into big arrays more cheaply (`results/builds.md`). 
 | remove and add, `String` | **1.25** [1.21-1.55] | 6.1 / 9.1 s | **0.87** [0.82-1.00] | 10 / 6 | 2,952 / 2,200 |
 
 **The same picture as with JDK 25.** In particular the loss with `String` keys stays, so the expensive stores of JDK 25's G1 are not its cause.
+
+## It depends on what the `String` keys look like
+
+All our benchmarks with `String` keys use numbered names: `user:1`, `user:2` ... Their hash codes lie close together, so consecutive names go to neighbouring places of the table. `bench/livekeys.sh` compares them with strings whose
+hash codes are scattered, such as `-1a2b3c`. 10 million entries, each removed once and replaced by a new one, three rounds, raw data: `results/live/keys.txt`.
+
+| keys, order in which they are replaced | G1 | G1 without collections | Parallel | Parallel without collections |
+|---|---:|---:|---:|---:|
+| numbered names, consecutive | 1.07 [1.02-1.29] | 1.24 [1.18-1.51] | 1.22 [1.11-1.24] | 1.48 [1.40-1.51] |
+| numbered names, random order | ~1.11 [1.00-1.13] | 1.21 [1.10-1.25] | 1.18 [1.17-1.18] | 1.34 [1.33-1.37] |
+| scattered hash codes | **0.84** [0.84-0.89] | 0.92 [0.92-0.98] | **0.88** [0.83-0.94] | 0.91 [0.85-0.95] |
+
+- **With numbered names the new map loses, with scattered hash codes it wins.** Looking keys up does not depend on it: 1.02-1.15 with numbered names, 1.03-1.04 with
+  the others, and the rounds vary more than that.
+- We do not know the full reason. Chains are equally long with both kinds of keys. A profile showed that with consecutive names the new map spends more than half of the time waiting for the characters of the key (`String.equals`).
+  HashMap has to read them as well. Probably it gets them more cheaply, because node, key and characters lie next to each other in memory, and in this case there is no cache miss in the table left that the new map could save.
+
+## The first changes are the most expensive ones
+
+Time per step ("remove one, add one", consecutive numbers) for every 5 million steps, right after a map with 10 million entries was built. Two rounds, mean ratio to HashMap; `bench.LiveSteps`, raw data: `results/live/steps.txt`.
+
+| million steps | 0-5 | 5-10 | 10-15 | 15-20 | 20-25 | 25-30 | 30-35 | 35-40 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `Integer`, JDK 25 | **2.55** | 1.00 | 0.89 | 0.79 | 0.77 | 0.92 | 0.85 | 0.78 |
+| `Integer`, JDK 27 | 0.74 | 0.85 | 0.75 | 0.72 | 0.88 | 0.77 | 0.75 | 0.75 |
+| `String`, JDK 25 | 1.34 | 1.18 | 1.43 | 1.42 | 1.70 | 1.77 | 1.96 | 1.53 |
+| `String`, JDK 27 | 1.13 | 1.22 | 1.16 | 1.27 | 1.30 | 1.57 | 1.64 | 1.62 |
+
+- **`Integer`: under G1 of JDK 25 the first 5 million changes take 2.5 times as long as with HashMap**, about 2-3 seconds more. After that the new map is as fast or faster. JDK 27 does not have this slow start, so it comes from
+  JDK 25's expensive stores into big arrays. The tables further up do not show it, because there the values were replaced first.
+- **`String`: the loss grows the longer it goes on**, with both JDKs, up to about twice the time. This test always removes the oldest mapping and adds the next number, like a queue. That is probably HashMap's best case: after
+  a while, all that is removed lies one after the other in memory.

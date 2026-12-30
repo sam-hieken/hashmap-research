@@ -27,7 +27,7 @@ Time compared with `HashMap`: 0.5 means half the time, 2 means twice. G1, the de
 |---|---|---|---|---|
 | **Key is missing** | 0.8 up to 12 entries, 0.4-0.65 above | | | [final](results/final.md) |
 | **Key exists** | `Integer`: 0.6-0.8. `String`, if every lookup needs the result of the last one: 0.7-0.95 | `String`, independent lookups: 0.9-1.1 | Small maps that all have the same few keys: 1.35-1.7. A million `String`s: 1.17, but the rounds disagree | [final](results/final.md) |
-| **Changing** | `Integer`: 0.5-0.95 | `String`: 0.85-1.2 | Removing and adding `String` keys: 1.13-1.2 with 4 to 12 entries, 1.3 with 10 million | [final](results/final.md), [live](results/live.md) |
+| **Changing** | `Integer`: 0.5-0.95 | `String`: 0.85-1.2 | Removing and adding `String` keys: 1.13-1.2 with 4 to 12 entries, 1.1-1.3 with 10 million, up to 2 if numbered names (`user:123`) come and go like in a queue. `Integer`, 10 million: the first 5 million changes 2.5, later about 0.75-1.0 (JDK 27: no slow start) | [final](results/final.md), [live](results/live.md) |
 | **Iterating** | 0.4-0.95 in most cases | `forEach` over 24 entries: 1.08 | Small maps that all have the same few keys: about 2. 20,000 `Integer`s: 1.1, 100,000 `String`s with `forEach`: 1.2 | [final](results/final.md) |
 | **Copying** | 0.55-0.9 | | A million `Integer`s: 2.7 | [final](results/final.md) |
 | **Building** | `String` from 100,000 entries on: 0.7-0.85 | Up to 4, and 1,500 to 200,000 entries: 0.85-1.1 | 5 to 100 entries: 1.1-1.3. The same 26 keys again and again: 1.65. `Integer` from 400,000 on: 1.25-1.3 (JDK 27: 0.95-1.0). A million `String`s that existed long before: 1.4 | [final](results/final.md) |
@@ -59,7 +59,7 @@ As far as we could test it, yes, apart from a few [known differences](docs/desig
 |---|---|
 | **Little gain in whole programs** | The strongest reason. Two programs got slower, none measurably faster ([apps](results/apps.md)) |
 | **Small maps are built more slowly** | Many programs make huge numbers of small maps that live only briefly ([research](docs/research/04-why-the-2009-redesign-did-not-land.md)). If they all look alike, reading them is slower too ([records](results/records.md)) |
-| **Big arrays and the default collector** | G1 treats very big arrays specially. In JDK 25 that makes building and copying maps with about a million `Integer`s slower. JDK 27 has mostly solved it for building ([final](results/final.md)) |
+| **Big arrays and the default collector** | G1 treats very big arrays specially. In JDK 25 that makes building and copying maps with about a million `Integer`s slower, and the first changes to a big one. JDK 27 has mostly solved it for building and changing ([final](results/final.md), [live](results/live.md)) |
 | **The memory advantage is shrinking** | With compact object headers `HashMap`'s nodes are smaller, and the new map can need up to 1.25 times its memory right after growing ([footprint](results/footprint.md)) |
 | **`Entry` objects are made on demand** | Two iterations give different `Entry` objects for the same mapping. Allowed, but a program that compares them with `==` would notice ([design](docs/design/03-overflow-cells.md)) |
 | **`LinkedHashMap` is built on `HashMap`'s nodes** | It needs its own copy of the old code, so there would be two implementations to maintain ([jdkpatch](jdkpatch/README.md)) |
@@ -91,7 +91,8 @@ The most important ones. [docs/ideas.md](docs/ideas.md) has all of them, with so
 
 - All times are from virtual machines shared with others, whose speed varies. So both maps always took turns, and only ratios count. Differences below about 5% (10% for whole programs) prove nothing.
 - The final measurements come from a single machine with an Intel Xeon processor. Nothing was measured on ARM.
-- The benchmarks use `Integer` and `String` keys. Other key types should behave like `String`, but that is an assumption.
+- The benchmarks use `Integer` and `String` keys. Other key types should behave like `String`, but that is an assumption. The `String`s are numbered names (`user:123`); in the one test with
+  other strings, removing and adding 10 million of them, the new map did better: 0.84-0.88 instead of 1.07-1.22 ([live](results/live.md)).
 - Some sources are only known from search results, not read. They are marked `[snippet]` in the documents.
 
 ## Where to find what
