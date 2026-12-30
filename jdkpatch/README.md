@@ -55,6 +55,17 @@ All numbers below are for `src/main/java/research/HashMap.java` as of **commit 7
 | javadoc of Guava, 4,519 files | byte-identical | (reference) |
 | `tests/SerialCheck.java`: 3,640 streams (Integer-only maps, maps that had other keys, subclasses, clones, sets; load factors 0.001 to `Infinity`) and 7 streams with an edited, mostly illegal load factor | identical bytes, same reading and same exceptions in both directions | (reference) |
 
+With other collectors and JVM options (JVM options do not change what a test expects, only which code runs):
+
+| Test group | patched pass / fail | unpatched pass / fail |
+|---|---|---|
+| jtreg, the maps, sets and `Collections` in `java/util`, everything compiled at once (`-Xcomp`) | 113 / 1 | 114 / 0 |
+| jtreg `java/util` with ZGC | 941 / 10 | 942 / 9 |
+| Our own random and contract tests (`bench/vmoptions.sh`, 1,109,471 scenarios each) with ZGC, Shenandoah, Serial, Parallel, compact object headers, uncompressed pointers, `-Xcomp`, only the first compiler, only the interpreter | all pass | (reference) |
+
+The one additional failure is always `WhiteBoxResizeTest`, see below. With ZGC, six other tests (five on the patched JDK, three on the unpatched one) were first killed because the machine ran out of memory. Run again with fewer at the
+same time, all six pass on both.
+
 The differences and failures:
 
 - The one extra jtreg failure is the original `HashMap/WhiteBoxResizeTest`: it reads the field `HashMap.table`, which no longer
