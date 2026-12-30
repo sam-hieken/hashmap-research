@@ -34,7 +34,7 @@ Sources for each row are in its section below.
 - Iteration: an 8-bit per-table seed is XORed into H1 to randomise order without rehashing keys. [read] same file
 - Hash: `absl::Hash` seeds from the address of a static (ASLR-based), and the framework exists partly so the algorithm can be changed against hash flooding. [read] <https://github.com/abseil/abseil-cpp/blob/master/absl/hash/internal/hash.h>, <https://github.com/abseil/abseil.github.io/blob/master/_posts/2018-09-27-swisstables.md>
 - `flat` (inline values) is the default; `node` variants exist for pointer stability. [read] same blog
-- Published gain: the announcement gives no percentage [read, same blog]. Abseil says the rollout "saved a substantial amount of CPU and RAM" [snippet] <https://abseil.io/fast/97>.
+- Published gain: the announcement gives no percentage [read, same blog]. Abseil says the rollout "saved a substantial amount of CPU and RAM" [read] <https://abseil.io/fast/97>.
 
 ## Rust: std = hashbrown
 
@@ -43,7 +43,7 @@ Sources for each row are in its section below.
 - 7/8 load; tables under 8 buckets keep one empty slot. Empty maps allocate nothing. Deleted entries are reclaimed by an in-place rehash. [read] <https://github.com/rust-lang/hashbrown/blob/master/src/raw.rs>, README above
 - HashDoS: std keeps SipHash-1-3 with random keys, incremented per map so each map has its own order; this was added after deterministic order enabled a DoS. [read] <https://github.com/rust-lang/rust/blob/master/library/std/src/hash/random.rs>
 - The crate alone defaults to foldhash, which it says is **not** as DoS-resistant. [read] README above; <https://github.com/orlp/foldhash/blob/master/README.md>
-- Reported regression: an issue about insert-speed differences between std and the crate [snippet] <https://github.com/rust-lang/rust/issues/64214>.
+- Reported difference: inserts about 3x slower in std than in the crate. The answer was that std uses a slower, DoS-resistant default hasher [read] <https://github.com/rust-lang/rust/issues/64214>.
 
 ## Go
 
@@ -62,7 +62,7 @@ Sources for each row are in its section below.
 - Per-map random seed, reset when the map becomes empty.
 
 **Published numbers** [read] <https://github.com/golang/website/blob/master/_content/blog/swisstable.md>: microbenchmarks up to 60% faster; full applications about 1.5% geomean CPU; "some edge cases do regress".
-**Reported regressions** [snippet]: slower lookups on very large, cold maps in production <https://levelup.gitconnected.com/how-go-1-24-made-maps-slower-75a43b767798>; small maps with non-specialised keys <https://golang.org/issue/70700>; slower `clear` on large maps <https://golang.org/issue/70617>. Datadog reported large memory savings on high-traffic maps <https://www.datadoghq.com/blog/engineering/go-swiss-tables>.
+**Reported regressions**: slower lookups on very large, cold maps in production [snippet] <https://levelup.gitconnected.com/how-go-1-24-made-maps-slower-75a43b767798>; small maps with non-specialised keys, seen on the development branch before 1.24 [read] <https://github.com/golang/go/issues/70849>; `clear` cost that grows with map capacity, not item count (the report names no Go version) [read] <https://golang.org/issue/70617>. Datadog reported large memory savings on high-traffic maps [read] <https://www.datadoghq.com/blog/engineering/go-swiss-tables>.
 
 ## CPython and PyPy compact dict
 
@@ -71,7 +71,7 @@ Sources for each row are in its section below.
 - Probe: `j = 5j + 1 + perturb`, perturb fed from the upper hash bits. Int hashes are identity: that is deliberate (contiguous ints never collide), and linear probing would be "deadly" for it, so collision resolution does the mixing. **Directly relevant to `Integer.hashCode`.** [read] same
 - Strings use SipHash-1-3 by default where unaligned reads are allowed. [read] <https://github.com/python/cpython/blob/main/Include/pyhash.h>
 - Split tables let instances of a class share one key table. [read] <https://github.com/python/cpython/blob/main/Objects/dictnotes.txt>
-- Why: Hettinger proposed it in 2012 for 30%–95% smaller tables (depending on fullness) and faster iteration, without changing probe order or collision statistics [snippet] <https://mail.python.org/pipermail/python-dev/2012-December/123028.html>. PyPy shipped it first [snippet] <https://pypy.org/posts/2015/01/faster-more-memory-efficient-and-more-4096950404745375390.html>.
+- Why: Hettinger proposed it in 2012 for 30%–95% smaller tables (depending on fullness) and faster iteration, without changing probe order or collision statistics [read] <https://mail.python.org/pipermail/python-dev/2012-December/123028.html>. PyPy shipped it first [read] <https://pypy.org/posts/2015/01/faster-more-memory-efficient-and-more-4096950404745375390.html>.
 - Measured: 3.6 dicts use 20–25% less memory than 3.5. Order was first an implementation detail. [read] <https://github.com/python/cpython/blob/main/Doc/whatsnew/3.6.rst>
 - PyPy: same structure, resize counter enforces 2/3, index width varies. [read] <https://github.com/pypy/pypy/blob/main/rpython/rtyper/lltypesystem/rordereddict.py>
 
@@ -89,7 +89,7 @@ Sources for each row are in its section below.
 
 - Vladimir Makarov's rewrite (2.4): open addressing over small-int bins pointing into a dense entry array, replacing chaining with a doubly linked order list. Tables with ≤16 entries have no bins and use linear search. Power-of-2 sizes because 64-bit modulo is slow. The header claims >40% average speed-up on hash benchmarks. [read] <https://github.com/ruby/ruby/blob/master/st.c>
 - Seeded SipHash for strings. [read] <https://github.com/ruby/ruby/blob/master/random.c>
-- Instructive comparison: average speed-up 1.42x for *chaining* with array-stored entries vs 1.45x for open addressing. [read] <https://github.com/vnmakarov/ruby/blob/hash_tables_with_open_addressing/README.md> So most of the win was **data layout, not collision strategy**; reviewers said the same [snippet] <https://bugs.ruby-lang.org/issues/12142>.
+- Instructive comparison: average speed-up 1.42x for *chaining* with array-stored entries vs 1.45x for open addressing. [read] <https://github.com/vnmakarov/ruby/blob/hash_tables_with_open_addressing/README.md> So most of the win was **data layout, not collision strategy**; reviewers said the same [read] <https://bugs.ruby-lang.org/issues/12142>.
 - Shipped in 2.4 [read] <https://github.com/ruby/ruby/blob/v2_4_0/NEWS>.
 
 ## V8 (JS `Map`/`Set`)
@@ -99,7 +99,7 @@ Sources for each row are in its section below.
 - A separate `SmallOrderedHashTable` handles small sizes. [read] header
 - Hash seed random by default. [read] <https://github.com/v8/v8/blob/main/src/flags/flag-definitions.h>
 - The famous ~500% Map/Set gain (SixSpeed) came from **where the key's identity hash is stored**, not the table design. [read] <https://github.com/v8/v8.dev/blob/main/src/blog/hash-code.md> (HotSpot already keeps identity hashes in the header *(from memory, unverified)*.)
-- Node.js published a HashDoS advisory in March 2026 [snippet] <https://nodejs.org/en/blog/vulnerability/march-2026-hashdos>.
+- Node.js published a HashDoS advisory in March 2026 [read] <https://nodejs.org/en/blog/vulnerability/march-2026-hashdos>.
 
 ## Swift
 
@@ -175,8 +175,7 @@ Everything here is **my inference** from the sources above. Nothing was benchmar
 - No numeric Google-fleet CPU/RAM figure for SwissTable; the CppCon 2017 talk was not viewed.
 - F14 production or benchmark percentages (the Meta blog was not read).
 - Boost flat_map speed-up figures (charts only).
-- Hettinger's original post and the PyPy announcement (snippets only); PyPy memory/speed percentages.
-- Go regression reports, including issue 70835 often cited for large-map slowdown (not opened).
+- Go issue 70835, often cited for large-map slowdown (not opened).
 - Swift: any published before/after numbers.
 - .NET: how integer keys behave under attack; .NET-published benchmark numbers.
 - Which hash Go uses per architecture (commonly said to be AES-based *(from memory, unverified)*).

@@ -101,9 +101,9 @@ printing object addresses: node and key share a page in 99% of the cases, see `r
 - **JDK 26, JEP 522:** a second card table removes most synchronisation between application and refinement
   threads, so reference stores are cheaper (the old barrier was about 50 instructions). Stores into old or
   humongous arrays still mark cards; same-region, null and already-marked stores are skipped. Extra memory
-  0.2% of the heap. [read] [S28] ([S29] [snippet])
+  0.2% of the heap. [read] [S28] ([S29] [read])
 - **JDK 27:** fixes humongous objects kept alive by weak references (JDK-8378331, JDK-8378336); G1 becomes
-  the default in all environments ([snippet]). [read] [S30]
+  the default in all environments. [read] [S30]
 - **Region size and threshold:** no change found. Default is about heap/2048, a power of two, 1-32 MB
   ergonomically (up to 512 MB by flag). The guide says "at least half a region"; the code tests strictly
   greater. [read] [S25] [S31]

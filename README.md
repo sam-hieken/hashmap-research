@@ -93,7 +93,7 @@ The most important ones. [docs/ideas.md](docs/ideas.md) has all of them, with so
 - The final measurements come from a single machine with an Intel Xeon processor. Nothing was measured on ARM.
 - The benchmarks use `Integer` and `String` keys. Other key types should behave like `String`, but that is an assumption. The `String`s are numbered names (`user:123`); in the one test with
   other strings, removing and adding 10 million of them, the new map did better: 0.84-0.88 instead of 1.07-1.22 ([live](results/live.md)).
-- Some sources are only known from search results, not read. They are marked `[snippet]` in the documents.
+- Almost all sources were opened and read. Three claims are only known from search results; they are marked `[snippet]` in [docs/research](docs/research).
 
 ## Where to find what
 
