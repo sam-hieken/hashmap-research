@@ -1,7 +1,9 @@
 #!/bin/sh
 # OpenJDK's tests (tag jdk-25+36) on the patched and the unpatched image, with jtreg.
 #   jdkpatch/build.sh && jdkpatch/test.sh            # the group java/util, then the extra groups
-#   jdkpatch/test.sh test/jdk/java/util/HashMap      # only these
+#   jdkpatch/test.sh test/jdk/java/util/HashMap      # only these; directories outside the default checkout are fetched
+#   NAME=zgc VM="-XX:+UseZGC" jdkpatch/test.sh test/jdk/java/util     # with JVM options; NAME names the reports, so that several runs can go side by side
+#   CONC=1 ... (tests at the same time per image, default 2)
 # Downloads jtreg (it brings JUnit and TestNG) and the tests into $JDKPATCH_WORK (default target/jdkpatch/work).
 # Needs git, curl, unzip. About 25 minutes on 4 CPUs for java/util, 8 for the extra groups.
 set -eu
@@ -29,9 +31,10 @@ cp "$root/jdkpatch/tests/WhiteBoxResizeTest.java" "$work/jdk/test/jdk/zz_jdkpatc
 
 run() { # name image tests...
     name=$1 image=$2; shift 2
-    (cd "$work/jdk" && JAVA_HOME=$jdk "$work/jtreg/bin/jtreg" -testjdk:"$root/target/jdkpatch/$image" -agentvm -conc:2 -a \
+    (cd "$work/jdk" && JAVA_HOME=$jdk "$work/jtreg/bin/jtreg" -testjdk:"$root/target/jdkpatch/$image" -agentvm -conc:${CONC:-2} -a \
         -ignore:quiet -timeoutFactor:4 -v:summary -w:"$work/JTwork/$name" -r:"$work/JTreport/$name" \
-        -exclude:"$work/jdk/test/jdk/ProblemList.txt" "$@") > "$work/$name.log" 2>&1 || true
+        $(for o in ${VM:-}; do echo "-vmoption:$o"; done) \
+        $(for l in "$work"/jdk/test/*/ProblemList.txt "$work"/jdk/test/hotspot/jtreg/ProblemList.txt; do [ -f "$l" ] && echo "-exclude:$l"; done) "$@") > "$work/$name.log" 2>&1 || true
 }
 group() { # name tests...   (both images side by side)
     g=$1; shift
@@ -42,7 +45,9 @@ group() { # name tests...   (both images side by side)
     done
 }
 if [ $# -gt 0 ]; then
-    group custom "$@"
+    for d in "$@"; do [ -e "$work/jdk/$d" ] || git -C "$work/jdk" sparse-checkout add "$d"; done
+    for s in langtools hotspot/jtreg; do [ -d "$work/jdk/test/$s" ] && : > "$work/jdk/test/$s/TEST.groups"; done
+    group "${NAME:-custom}" "$@"
 else
     group util test/jdk/java/util
     group extra test/jdk/java/io/Serializable test/jdk/java/beans/XMLEncoder test/jdk/java/lang/invoke

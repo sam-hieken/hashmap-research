@@ -206,6 +206,20 @@ HashMap at its best: small maps, always with the same few keys. `results/records
 | 100,000 | 1.89 | 0.93 |
 | 1,000,000 | 1.91 | 1.57 |
 
+## What this means for `HashSet`
+
+A `HashSet` is a `HashMap` inside, with its elements as keys and always the same value. So the numbers above apply to it as well. This is a translation, not a measurement of its own:
+
+| `HashSet` | corresponds to | time |
+|---|---|---|
+| `contains`, element is there | getHit | `Integer` 0.6-0.8, `String` 0.7-1.1 |
+| `contains`, element is missing | getMiss | 0.8 up to 12 elements, 0.4-0.65 above |
+| `for (E e : set)` | iterateKeys | 0.4-0.75 |
+| filling a new set, also `new HashSet<>(collection)` | building | 5 to 100 elements: 1.1-1.3; more: 0.7-1.3 |
+| `clone` | copy | 0.55-0.9, a million `Integer`s 2.7 |
+
+A `HashSet` that mostly answers "have I seen this one before?" is the best case for the new map.
+
 ## Compared with the previous version
 
 The final benchmarks of the version before (`887ae6d`, `results/final-previous-version.md`) ran on **another machine**, so the two files cannot be compared number by number. HashMap itself, which has not changed, was up to a
