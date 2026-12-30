@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """usage: apps.py share <file> <program>...            how much time each program spends in HashMap, on the unpatched JDK
-          apps.py run <file> <rounds> <program>...     time on the unpatched and the patched JDK, alternating
+          apps.py run <file> <rounds> <program>...     time on the unpatched and the patched JDK, alternating; the order is reversed in every other round
           apps.py table <file>...
 Programs: javac-once (one compilation of Guava, a new JVM), javac-warm (the same 14 times in one JVM, as build daemons do), or a Renaissance benchmark.
 Needs jdkpatch/build.sh, jdkpatch/realworld.sh compare (for the sources) and bench/setup-tools.sh renaissance."""
@@ -40,9 +40,9 @@ def share(out, *programs):
         with open(out, 'a') as f: f.write(f'{p} {r.stdout or r.stderr}')
 
 def run(out, rounds, *programs):
-    for _ in range(int(rounds)):
+    for r in range(int(rounds)):
         for p in programs:
-            for j in JDK:
+            for j in list(JDK)[::1 if r % 2 == 0 else -1]:
                 times, cpu = start(p, j)
                 with open(out, 'a') as f: f.write(f"{p} {j} {cpu:.2f} {' '.join(f'{x:.1f}' for x in times)}\n")
 
