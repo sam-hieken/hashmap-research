@@ -1,5 +1,5 @@
 #!/bin/bash
-# usage: bench/vmoptions.sh      Random tests and contract tests (fuzz.sh, contract.sh) under other collectors and JVM options. About 10 minutes on 4 CPUs.
+# usage: bench/vmoptions.sh      Random tests and contract tests (fuzz.sh, contract.sh) under other collectors and JVM options. About 25 minutes on 4 CPUs, 15 of them for -Xint (interpreted code only).
 cd "$(dirname "$0")/.."; r=0
 while read -r o; do
   f=$(JDK_JAVA_OPTIONS="$o" bench/fuzz.sh ${o:+60} 2>&1) && a=pass || { a=FAIL; r=1; }
