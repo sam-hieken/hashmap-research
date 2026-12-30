@@ -55,15 +55,16 @@ All numbers below are for `src/main/java/research/HashMap.java` as of **commit 7
 | javadoc of Guava, 4,519 files | byte-identical | (reference) |
 | `tests/SerialCheck.java`: 3,640 streams (Integer-only maps, maps that had other keys, subclasses, clones, sets; load factors 0.001 to `Infinity`) and 7 streams with an edited, mostly illegal load factor | identical bytes, same reading and same exceptions in both directions | (reference) |
 
-With other collectors and JVM options (JVM options do not change what a test expects, only which code runs):
+With other JVM options, and the tests of the compiler and the tools:
 
 | Test group | patched pass / fail | unpatched pass / fail |
 |---|---|---|
 | jtreg, the maps, sets and `Collections` in `java/util`, everything compiled at once (`-Xcomp`) | 113 / 1 | 114 / 0 |
 | jtreg `java/util` with ZGC | 941 / 10 | 942 / 9 |
+| jtreg `test/langtools`: the Java compiler, javadoc, jshell and other tools; 7 excluded on each | 4,652 / 6 | the same 6 |
 | Our own random and contract tests (`bench/vmoptions.sh`, 1,109,471 scenarios each) with ZGC, Shenandoah, Serial, Parallel, compact object headers, uncompressed pointers, `-Xcomp`, only the first compiler, only the interpreter | all pass | (reference) |
 
-The one additional failure is always `WhiteBoxResizeTest`, see below. With ZGC, six other tests (five on the patched JDK, three on the unpatched one) were first killed because the machine ran out of memory. Run again with fewer at the
+The one additional failure in `java/util` is always `WhiteBoxResizeTest`, see below. The 6 in `langtools` were not investigated further; at least two only miss files that are not checked out. With ZGC, six other tests (five on the patched JDK, three on the unpatched one) were first killed because the machine ran out of memory. Run again with fewer at the
 same time, all six pass on both.
 
 The differences and failures:
@@ -90,10 +91,10 @@ reflection once: of `HashMap`'s public methods only `size`, `isEmpty` and `clone
 
 | What | How |
 |---|---|
-| jtreg outside the groups above (`langtools`, `hotspot`, other `jdk` directories) | `jdkpatch/test.sh <dirs>`; add them to the sparse checkout in `$work/jdk` first |
-| jtreg with JIT or GC stress options (`-Xcomp`, `-Xint`, ZGC ...) | add `-vmoption:...` to the jtreg line in `test.sh` |
+| jtreg outside the groups above (`hotspot`, other `jdk` directories) | `jdkpatch/test.sh <dirs>` fetches what is missing |
+| jtreg with other stress options | `NAME=x VM="<options>" jdkpatch/test.sh <dirs>` |
 | `test/jdk/ProblemList.txt` entries and manual tests (excluded on purpose) | |
-| 32-bit, non-compressed oops, very large maps (`-Xmx` beyond the tests' own) | |
+| 32-bit, very large maps (`-Xmx` beyond the tests' own) | |
 | Benchmarks of any kind | use the pair above |
 
 `suites` runs three JVMs with 2 GB each side by side, takes 12 minutes and compares the failures itself.
@@ -102,6 +103,10 @@ reflection once: of `HashMap`'s public methods only `size`, `isEmpty` and `clone
 
     jdkpatch/build.sh
     jdkpatch/test.sh                  # jtreg; downloads jtreg 8.1+1 (brings JUnit, TestNG) and the jdk-25+36 tests
+    NAME=xcomp VM=-Xcomp jdkpatch/test.sh test/jdk/java/util/HashMap test/jdk/java/util/LinkedHashMap      # and so on; 3 minutes for 13 directories
+    NAME=zgc CONC=1 VM=-XX:+UseZGC jdkpatch/test.sh test/jdk/java/util      # with the default of 2 tests at a time, 15 GB of memory were not enough for some
+    NAME=langtools VM=-Xmx1g jdkpatch/test.sh test/langtools                # 23 minutes
+    bench/vmoptions.sh                # our own tests with nine JVM options
     jdkpatch/realworld.sh compare     # clones commons-lang 3.20.0, commons-collections 4.5.0, Guava v33.5.0; jars from Maven
     jdkpatch/realworld.sh testlib     # after compare
     jdkpatch/realworld.sh diff

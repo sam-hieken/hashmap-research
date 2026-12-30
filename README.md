@@ -16,7 +16,7 @@ So this is not a better `HashMap` for everyone. It is a good map for programs wi
 
 `HashMap` makes a small object, a "node", for every mapping. To find a key, the processor must first load the table, then the node, then the key, one after the other, and waiting for memory is what takes the time.
 The new map has no nodes. Keys and values are in one big array, and numbers derived from the keys (the hashes) in a second one. The position in both follows from the key, so both can be loaded at the same time. Mappings that
-want the same place go to a reserved area at the end of the arrays. Tables of up to 13 mappings are packed without gaps.
+want the same place go to a reserved area at the end of the arrays. Small tables, up to about a dozen mappings, are packed without gaps.
 More: [the design and its reasons](docs/design/03-overflow-cells.md), [the code](src/main/java/research/HashMap.java).
 
 ## What is better, what is worse
@@ -50,8 +50,9 @@ As far as we could test it, yes, apart from a few [known differences](docs/desig
 
 - 1.1 million test scenarios, with `HashMap` as the reference: no difference. Random tests on top of that, and planted bugs to check that the tests notice them.
 - We built a complete JDK in which the new map **is** `java.util.HashMap`. OpenJDK's own tests of `java.util` give the same results on it, except for one that reads a private field which no longer exists. Google's Guava and
-  Commons Collections fail in exactly the same tests with and without the change, and the Java compiler produces identical files ([jdkpatch](jdkpatch/README.md)).
-- Not tested: the tests of the compiler and of the virtual machine itself, unusual JVM options, 32-bit systems, maps of more than 2^29 buckets at full size.
+  Commons Collections fail in exactly the same tests with and without the change. The Java compiler produces identical files, and the tests of the compiler and the other tools give the same results (4,652 pass, the same 6 fail on both) ([jdkpatch](jdkpatch/README.md)).
+- All of this with G1; our own tests and parts of OpenJDK's also with other collectors and JVM options.
+- Not tested: the virtual machine's own tests (`hotspot`), 32-bit systems, maps of more than 2^29 buckets at full size.
 
 ## Why the JDK might still say no
 
@@ -67,7 +68,7 @@ As far as we could test it, yes, apart from a few [known differences](docs/desig
 | **Risk** | Almost every Java program depends on this class. The old one has proven itself for decades, and the new code is longer (3,000 lines instead of 2,600) and harder to understand |
 
 In 2009 Doug Lea, one of the authors of `HashMap`, tried a similar redesign and gave it up: he was not convinced that it was "enough better to commit" ([the discussion](docs/research/04-why-the-2009-redesign-did-not-land.md)).
-Our numbers are better than his were, but the argument still holds.
+His version was 3-20% faster, depending on the size. Ours gains more for missing keys and for `Integer` keys, but for whole programs his argument still holds.
 
 ## The ideas: who tried them, and why they are not standard
 
